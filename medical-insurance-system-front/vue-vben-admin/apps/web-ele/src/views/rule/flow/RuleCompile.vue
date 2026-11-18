@@ -72,6 +72,8 @@ const FIELD_LABELS: Record<string, string> = {
   药品国家编码: 'National Medication Code',
   收费项目名称: 'Charge Item Name',
   收费日期: 'Charge Date',
+  项目单价: 'Unit Price',
+  项目数量: 'Quantity',
   项目费用: 'Charge Amount',
 };
 
@@ -87,6 +89,7 @@ const pageSize = ref(10);
 const selectedRuleId = ref<number | string | null>(null);
 const generatedCode = ref('');
 const compilationResult = ref<RuleGenerateResult | null>(null);
+const compilationSource = ref<'saved' | 'new' | null>(null);
 const openOutputSections = ref<string[]>([]);
 const sourceDialogVisible = ref(false);
 const selectedBinding = ref<Record<string, any> | null>(null);
@@ -102,6 +105,100 @@ const previousCompilation = ref<RuleGenerateResult | null>(null);
 let selectionEpoch = 0;
 let revisionRequestId = 0;
 const sessions = new Map<string, any>();
+const compileMode = ref<'single' | 'batch'>('single');
+const allRules = ref<RuleListItem[]>([]);
+const batchSelection = ref<Array<number | string>>([]);
+const batchCategory = ref('');
+const batchRows = ref<Array<{ rule: RuleListItem; status: string; validation: string; error: string; result?: RuleGenerateResult }>>([]);
+const batchBusy = ref(false);
+const batchDetail = ref(false);
+const detailValidation = ref('Not validated');
+const batchCategories = computed(() => [...new Set(allRules.value.map((item) => item.type))].filter(Boolean));
+const batchSelectedRules = computed(() => allRules.value.filter((item) => batchSelection.value.includes(item.id)));
+const batchProcessed = computed(() => batchRows.value.filter((row) => ['Compiled', 'Failed', 'Needs revision'].includes(row.status)).length);
+const batchCompiled = computed(() => batchRows.value.filter((row) => row.status === 'Compiled').length);
+const batchFailed = computed(() => batchRows.value.filter((row) => row.status === 'Failed').length);
+const toggleBatchRule = (id: number | string) => {
+  batchSelection.value = batchSelection.value.includes(id) ? batchSelection.value.filter((item) => item !== id) : [...batchSelection.value, id];
+};
+const selectVisibleRules = () => {
+  const ids = list.value.map((item) => item.id);
+  const allSelected = ids.every((id) => batchSelection.value.includes(id));
+  batchSelection.value = allSelected ? batchSelection.value.filter((id) => !ids.includes(id)) : [...new Set([...batchSelection.value, ...ids])];
+};
+const compileBatchRows = async (rows: typeof batchRows.value) => {
+  batchBusy.value = true;
+  for (const row of rows) { row.status = 'Pending'; row.error = ''; row.validation = 'Not validated'; row.result = undefined; }
+  let next = 0;
+  const worker = async () => {
+    while (next < rows.length) {
+      const row = rows[next++]!;
+      row.status = 'Compiling';
+      try {
+        const result = await generateRuleApi(row.rule.id);
+        if (!result?.generated_code?.trim() || result.validation?.valid === false || result.binding_validation?.valid === false) {
+          throw new Error(result?.validation?.errors?.join('; ') || result?.binding_validation?.errors?.join('; ') || 'Compilation requires revision.');
+        }
+        row.result = result; row.status = 'Compiled';
+      } catch (error) { row.status = 'Failed'; row.error = getErrorMessage(error, 'Compilation failed.'); }
+    }
+  };
+  try { await Promise.all([worker(), worker()]); } finally { batchBusy.value = false; }
+};
+const startBatch = () => {
+  batchRows.value = batchSelectedRules.value.map((rule) => ({ rule, status: 'Pending', validation: 'Not validated', error: '' }));
+  void compileBatchRows(batchRows.value);
+};
+const retryFailed = () => void compileBatchRows(batchRows.value.filter((row) => row.status === 'Failed'));
+const retryRow = (row: typeof batchRows.value[number]) => void compileBatchRows([row]);
+const validateBatch = async () => {
+  batchBusy.value = true;
+  try { for (const row of batchRows.value.filter((item) => item.status === 'Compiled' && item.result)) {
+    try { const result = await validateRuleCodeApi(row.result!.generated_code); row.validation = result?.valid ? 'Valid' : 'Invalid'; row.error = result?.errors?.join('; ') || ''; }
+    catch (error) { row.validation = 'Failed'; row.error = getErrorMessage(error, 'Validation failed.'); }
+  } } finally { batchBusy.value = false; }
+};
+const saveBatch = async () => {
+  const rows = batchRows.value.filter((row) => row.status === 'Compiled' && row.result);
+  try { await ElMessageBox.confirm(`Save ${rows.length} compiled rules to the rule library?`, 'Save Compiled', { type: 'warning' }); } catch { return; }
+  batchBusy.value = true;
+  try { for (const row of rows) {
+    try { await updateRule(row.rule.id, { drug_name: row.rule.drugName, ruleId: row.rule.ruleId, type: row.rule.type, description: row.rule.description, logicExpression: row.result!.logical_expression, enabled: true, rule_code: row.result!.generated_code }, { compileScope: true }); row.rule.ruleCode = row.result!.generated_code; row.error = ''; }
+    catch (error) { row.error = getErrorMessage(error, 'Save failed.'); }
+  } } finally { batchBusy.value = false; }
+};
+const viewBatchDetail = (row: typeof batchRows.value[number]) => {
+  if (!row.result) return;
+  rememberSession();
+  if (!list.value.some((item) => item.id === row.rule.id)) list.value = [row.rule, ...list.value];
+  selectedRuleId.value = row.rule.id; resetCompileState();
+  detailValidation.value = row.validation;
+  const session = sessions.get(String(row.rule.id));
+  if (row.status === 'Needs revision' && session) {
+    compilationResult.value = session.result; generatedCode.value = session.code;
+    workingDraft.value = session.draft; previousCompilation.value = session.previous;
+    modified.value = session.modified; compiledReady.value = session.ready;
+  } else {
+    compilationResult.value = clone(row.result); generatedCode.value = row.result.generated_code;
+    workingDraft.value = draftFromResult(row.result); previousCompilation.value = clone(row.result); compiledReady.value = true;
+  }
+  compileMode.value = 'single'; batchDetail.value = true;
+};
+const backToBatch = () => {
+  const row = batchRows.value.find((item) => item.rule.id === selectedRuleId.value);
+  if (row && compilationResult.value) {
+    row.result = clone(compilationResult.value);
+    row.status = modified.value ? 'Needs revision' : 'Compiled';
+    row.validation = modified.value ? 'Not validated' : detailValidation.value;
+  }
+  rememberSession(); batchDetail.value = false; compileMode.value = 'batch';
+};
+const changeCompileMode = () => {
+  if (batchDetail.value && compileMode.value === 'batch') backToBatch();
+  else batchDetail.value = false;
+  currentPage.value = 1;
+  void fetchData();
+};
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 const draftFromResult = (result: RuleGenerateResult) => {
   const plan = result.compiled_plan;
@@ -125,6 +222,7 @@ const loadSaved = async (rule: RuleListItem, epoch: number) => {
     const result = await getSavedCompilation(rule.id);
     if (epoch !== selectionEpoch || !result) return;
     compilationResult.value = result; generatedCode.value = result.generated_code;
+    compilationSource.value = 'saved';
     workingDraft.value = draftFromResult(result); previousCompilation.value = clone(result);
     compiledReady.value = true;
   } catch {
@@ -203,6 +301,7 @@ const canSave = computed(() => {
 
 const resetCompileState = () => {
   selectionEpoch++;
+  compilationSource.value = null;
   modified.value = false; revisionVisible.value = false; revising.value = false;
   revisionProposal.value = null; workingDraft.value = null; previousCompilation.value = null;
   compiling.value = false;
@@ -351,7 +450,10 @@ const matchesKeyword = (item: RuleListItem, keyword: string) => {
 };
 
 const ruleNameDisplay = (item: RuleListItem) =>
-  getRuleNameEnglish(item.drugName) || item.drugNameEnglish || 'Translation unavailable';
+  getRuleNameEnglish(item.drugName) ||
+  getRuleNameEnglish(item.drugNameEnglish) ||
+  item.drugNameEnglish ||
+  'Translation unavailable';
 
 const fetchData = async () => {
   rememberSession();
@@ -363,30 +465,27 @@ const fetchData = async () => {
       ordering: 'id',
     });
     const rawList = res?.results || (Array.isArray(res) ? res : []);
+    allRules.value = normalizeList(rawList);
     const keyword = searchForm.keyword.trim();
-    const demoList = normalizeList(rawList).filter((item) =>
-      matchesKeyword(item, keyword),
+    const demoList = allRules.value.filter((item) =>
+      matchesKeyword(item, keyword) && (compileMode.value !== 'batch' || !batchCategory.value || item.type === batchCategory.value),
     );
     total.value = demoList.length;
     const start = (currentPage.value - 1) * pageSize.value;
     list.value = demoList.slice(start, start + pageSize.value);
 
     if (list.value.length === 0) {
+      if (compileMode.value === 'batch') return;
       selectedRuleId.value = null;
       resetCompileState();
       return;
     }
 
-    const stillSelected = list.value.find((item) => item.id === selectedRuleId.value);
-    selectedRuleId.value = stillSelected?.id ?? list.value[0]!.id;
-    resetCompileState();
-    const current = selectedRule.value;
-    const session = current && sessions.get(String(current.id));
-    if (session) {
-      compilationResult.value = session.result; generatedCode.value = session.code;
-      workingDraft.value = session.draft; previousCompilation.value = session.previous;
-      modified.value = session.modified; compiledReady.value = session.ready;
-    } else if (current) await loadSaved(current, selectionEpoch);
+    if (compileMode.value === 'batch') return;
+    if (selectedRuleId.value !== null && !list.value.some((item) => item.id === selectedRuleId.value)) {
+      selectedRuleId.value = null;
+      resetCompileState();
+    }
   } catch (error) {
     console.error(error);
     ElMessage.error('Failed to load the rule list');
@@ -407,15 +506,10 @@ const handleReset = () => {
 };
 
 const handleSelectRule = (rule: RuleListItem) => {
+  if (batchDetail.value && rule.id !== selectedRuleId.value) { backToBatch(); compileMode.value = 'single'; }
   rememberSession();
   selectedRuleId.value = rule.id;
   resetCompileState();
-  const session = sessions.get(String(rule.id));
-  if (session) {
-    compilationResult.value = session.result; generatedCode.value = session.code;
-    workingDraft.value = session.draft; previousCompilation.value = session.previous;
-    modified.value = session.modified; compiledReady.value = session.ready;
-  } else void loadSaved(rule, selectionEpoch);
 };
 
 const handleCompile = async () => {
@@ -443,9 +537,11 @@ const handleCompile = async () => {
       return;
     }
     compilationResult.value = result;
+    compilationSource.value = 'new';
     generatedCode.value = nextCode;
     workingDraft.value = draftFromResult(result); previousCompilation.value = clone(result);
     modified.value = false; compiledReady.value = true; rememberSession();
+    if (batchDetail.value) detailValidation.value = 'Not validated';
     ElMessage.success('Rule compiled successfully');
   } catch (error) {
     console.error(error);
@@ -465,6 +561,7 @@ const handleValidate = async () => {
   try {
     const validation = await validateRuleCodeApi(generatedCode.value);
     const valid = Boolean(validation?.valid);
+    if (batchDetail.value) detailValidation.value = valid ? 'Valid' : 'Invalid';
     const message = valid
       ? 'The generated program is valid.'
       : validation?.errors?.join('\n') || 'Program validation failed.';
@@ -542,6 +639,10 @@ onMounted(fetchData);
       </div>
     </div>
 
+    <el-radio-group v-model="compileMode" @change="changeCompileMode">
+      <el-radio-button value="single">Single Rule</el-radio-button>
+      <el-radio-button value="batch">Batch Compilation</el-radio-button>
+    </el-radio-group>
     <div class="compile-layout">
       <el-card class="left-panel" shadow="never">
         <template #header>
@@ -559,6 +660,13 @@ onMounted(fetchData);
             @clear="handleReset"
             @keyup.enter="handleSearch"
           />
+          <el-select v-if="compileMode === 'batch'" v-model="batchCategory" clearable placeholder="All categories" @change="handleSearch">
+            <el-option v-for="category in batchCategories" :key="category" :label="getRuleTypeLabel(category) || category" :value="category" />
+          </el-select>
+          <div v-if="compileMode === 'batch'" class="batch-selection">
+            <el-button link type="primary" :disabled="!list.length" @click="selectVisibleRules">{{ list.length && list.every((item) => batchSelection.includes(item.id)) ? 'Deselect All' : 'Select All' }}</el-button>
+            <span>{{ batchSelection.length }} selected</span>
+          </div>
           <div class="search-actions">
             <el-button type="primary" @click="handleSearch">Search</el-button>
             <el-button @click="handleReset">Reset</el-button>
@@ -570,10 +678,11 @@ onMounted(fetchData);
             v-for="item in list"
             :key="item.id"
             class="rule-item"
-            :class="{ active: item.id === selectedRuleId }"
-            @click="handleSelectRule(item)"
+            :class="{ active: compileMode === 'single' ? item.id === selectedRuleId : batchSelection.includes(item.id) }"
+            @click="compileMode === 'single' ? handleSelectRule(item) : toggleBatchRule(item.id)"
           >
             <div class="rule-item__top">
+              <el-checkbox v-if="compileMode === 'batch'" :model-value="batchSelection.includes(item.id)" @click.stop @change="toggleBatchRule(item.id)" />
               <span class="rule-name">{{ ruleNameDisplay(item) }}</span>
             </div>
             <div class="rule-item__meta">
@@ -604,8 +713,8 @@ onMounted(fetchData);
       <el-card class="right-panel" shadow="never">
         <template #header>
           <div class="panel-header">
-            <span>Compilation Workspace</span>
-            <el-tag :type="selectedRule ? 'primary' : 'info'">
+            <span>{{ compileMode === 'batch' ? 'Batch Compilation Workspace' : 'Compilation Workspace' }}</span>
+            <el-tag v-if="compileMode === 'single'" :type="selectedRule ? 'primary' : 'info'">
               {{
                 selectedRule
                   ? hasCode(selectedRule.ruleCode)
@@ -617,7 +726,34 @@ onMounted(fetchData);
           </div>
         </template>
 
-        <template v-if="selectedRule">
+        <template v-if="compileMode === 'batch'">
+          <section class="pipeline-section">
+            <div class="section-title">{{ batchSelection.length }} Rules Selected</div>
+            <div class="toolbar">
+              <el-button type="primary" :disabled="!batchSelection.length || batchBusy" @click="startBatch">Compile Selected</el-button>
+              <el-button :disabled="!batchCompiled || batchBusy" @click="validateBatch">Validate All</el-button>
+              <el-button :disabled="!batchCompiled || batchBusy" @click="saveBatch">Save Compiled</el-button>
+              <el-button :disabled="!batchFailed || batchBusy" @click="retryFailed">Retry Failed</el-button>
+            </div>
+          </section>
+          <section class="pipeline-section">
+            <div class="section-title">Compilation Progress</div>
+            <div class="batch-metrics"><span>Total Rules: {{ batchRows.length }}</span><span>Compiled: {{ batchCompiled }}</span><span>Failed: {{ batchFailed }}</span><span>{{ batchProcessed }} / {{ batchRows.length }} processed</span></div>
+            <el-progress :percentage="batchRows.length ? Math.round(batchProcessed * 100 / batchRows.length) : 0" />
+          </section>
+          <section class="pipeline-section">
+            <div class="section-title">Compilation Results</div>
+            <el-table :data="batchRows" empty-text="Select rules and click Compile Selected to begin.">
+              <el-table-column label="Rule Name" min-width="150"><template #default="scope">{{ ruleNameDisplay(scope.row.rule) }}</template></el-table-column>
+              <el-table-column label="Category" min-width="150"><template #default="scope">{{ getRuleTypeLabel(scope.row.rule.type) || scope.row.rule.type }}</template></el-table-column>
+              <el-table-column label="Compilation Status" min-width="140"><template #default="scope"><el-tag :type="scope.row.status === 'Compiled' ? 'success' : scope.row.status === 'Failed' ? 'danger' : 'info'">{{ scope.row.status }}</el-tag><div v-if="scope.row.error" class="batch-error">{{ scope.row.error }}</div></template></el-table-column>
+              <el-table-column prop="validation" label="Validation Status" min-width="120" />
+              <el-table-column label="Actions" width="120"><template #default="scope"><el-button v-if="scope.row.status === 'Compiled' || scope.row.status === 'Needs revision'" link type="primary" @click="viewBatchDetail(scope.row)">View Details</el-button><el-button v-else-if="scope.row.status === 'Failed'" link type="primary" :disabled="batchBusy" @click="retryRow(scope.row)">Retry</el-button></template></el-table-column>
+            </el-table>
+          </section>
+        </template>
+        <template v-else-if="selectedRule">
+          <el-button v-if="batchDetail" link type="primary" @click="backToBatch">← Back to Batch Results</el-button>
           <section class="pipeline-section">
             <div class="section-heading">
               <div class="section-title">Intermediate Rule Representation</div>
@@ -651,6 +787,7 @@ onMounted(fetchData);
             >
               {{ modified ? 'Recompile' : 'Compile Rule' }}
             </el-button>
+            <el-button v-if="hasCode(selectedRule.ruleCode) && !batchDetail" :disabled="compiling || modified" @click="loadSaved(selectedRule, ++selectionEpoch)">View Saved Compilation</el-button>
             <el-button
               class="revision-entry-button"
               type="primary"
@@ -679,7 +816,8 @@ onMounted(fetchData);
             </el-button>
           </div>
 
-          <section class="pipeline-section">
+          <div v-if="compilationResult && compilationSource === 'saved'" class="revision-status">Saved Compilation · Previously compiled and saved result</div>
+          <section v-if="compilationResult" class="pipeline-section">
             <div class="section-heading">
               <div class="section-title">Constraint-to-EMR Bindings</div>
               <span class="section-hint">ATOMIC CONDITION → EMR → AUDIT FUNCTION</span>
@@ -810,7 +948,7 @@ onMounted(fetchData);
             </template>
           </el-dialog>
 
-          <section class="pipeline-section generated-program-section">
+          <section v-if="compilationResult" class="pipeline-section generated-program-section">
             <div class="section-heading">
               <div class="section-title">
                 {{ modified ? 'Previous compilation · Executable Logic Preview' : 'Executable Logic Preview' }}
@@ -828,16 +966,16 @@ onMounted(fetchData);
             </el-collapse>
           </section>
         </template>
-        <el-empty
-          v-else
-          description="Please select a rule from the left panel first"
-        />
+        <div v-else class="selection-prompt"><strong>Select a rule to compile</strong><p>Choose a rule from the library to inspect its IRR and start compilation.</p></div>
       </el-card>
     </div>
   </div>
 </template>
 
 <style scoped>
+.selection-prompt { padding: 24px 8px; color: #344456; }.selection-prompt p { margin-top: 8px; color: #71839a; }
+.batch-selection, .batch-metrics { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; color: #64758a; font-size: 13px; }
+.batch-error { margin-top: 5px; color: #b45345; font-size: 12px; overflow-wrap: anywhere; }
 .revision-status { padding: 8px 12px; background: #fff8e7; color: #8b6417; border-radius: 6px; }
 .revision-context { margin: 14px 0; padding: 12px; background: #f5f7fb; color: #344456; line-height: 1.6; }
 .revision-atom { margin: 6px 0; }

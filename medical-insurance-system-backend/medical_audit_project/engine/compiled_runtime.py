@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
+from datetime import datetime, timedelta
 from typing import Any
 
 import requests
@@ -93,6 +95,279 @@ def _compare(value, op, threshold):
         return None
 
 
+def _charge_records(ctx, source_path):
+    records = ctx.get(source_path, []) if isinstance(ctx, dict) else []
+    return [(index, item) for index, item in enumerate(records)
+            if isinstance(item, dict)] if isinstance(records, list) else []
+
+
+def _matches(value, terms):
+    text = str(value or '').casefold()
+    return any(str(term).casefold() in text for term in terms)
+
+
+def _normalized_name(value):
+    return re.sub(
+        r'\s+', '', unicodedata.normalize('NFKC', str(value or '')).casefold(),
+    )
+
+
+def _number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _charge_item_matches(record, runtime, *, role='item'):
+    code_field = runtime.get('code_field', '收费项目代码')
+    codes = runtime.get(f'{role}_item_codes', runtime.get('item_codes', [])) or []
+    record_code = str(record.get(code_field) or '').strip().casefold()
+    if codes and record_code:
+        return any(record_code == str(code).strip().casefold() for code in codes)
+
+    name = _normalized_name(record.get(runtime['field_path']))
+    if not name:
+        return False
+    if runtime.get('match_strategy') == 'base_and_method':
+        bases = runtime.get('base_match_values', [])
+        methods = runtime.get('method_match_values', [])
+        return (
+            any(_normalized_name(term) in name for term in bases)
+            and any(_normalized_name(term) in name for term in methods)
+        )
+
+    terms = runtime.get(f'{role}_match_values', runtime.get('match_values', [])) or []
+    strategy = runtime.get('match_strategy', 'contains')
+    for term in terms:
+        normalized = _normalized_name(term)
+        if not normalized:
+            continue
+        if strategy == 'normalized_exact' and name == normalized:
+            return True
+        if strategy == 'base_with_qualifiers' and (
+            name == normalized
+            or (
+                name.startswith(normalized)
+                and name[len(normalized):len(normalized) + 1] in {'(', '[', '{'}
+            )
+        ):
+            return True
+        if strategy == 'contains' and normalized in name:
+            return True
+    return False
+
+
+def _effective_measure(record, runtime):
+    """Return a signed measure so fully reversed charge rows net to zero."""
+    quantity = _number(record.get(runtime.get('quantity_field', '项目数量')))
+    amount = _number(record.get(runtime.get('amount_field', '项目费用')))
+    if amount is not None and amount < 0:
+        return -abs(quantity if quantity not in (None, 0) else 1.0)
+    if quantity is not None:
+        return quantity
+    if amount is not None:
+        return 1.0 if amount > 0 else (0.0 if amount == 0 else -1.0)
+    return 1.0
+
+
+def _net_active_records(indexed_records, runtime):
+    """Keep positive records only when their same-day/name group has net charge."""
+    grouped = {}
+    for index, record in indexed_records:
+        raw_date = record.get(runtime.get('date_field', runtime.get('time_field', '收费日期')))
+        key = (
+            _normalized_name(record.get(runtime['field_path'])),
+            str(record.get(runtime.get('code_field', '收费项目代码')) or '').strip(),
+            _date(raw_date) or str(raw_date or '').strip(),
+            str(record.get(runtime.get('unit_price_field', '项目单价')) or '').strip(),
+        )
+        grouped.setdefault(key, []).append((index, record))
+    active = []
+    for rows in grouped.values():
+        if sum(_effective_measure(record, runtime) for _, record in rows) > 0:
+            active.extend(
+                (index, record) for index, record in rows
+                if _effective_measure(record, runtime) > 0
+            )
+    return active
+
+
+def _date(value):
+    text = str(value or '').strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace('/', '-')).date()
+    except ValueError:
+        match = re.search(r'\d{4}[-/]\d{1,2}[-/]\d{1,2}', text)
+        if not match:
+            return None
+        try:
+            return datetime.strptime(match.group().replace('/', '-'), '%Y-%m-%d').date()
+        except ValueError:
+            return None
+
+
+def _record_evidence(source, index, record, fields, match_type):
+    return [{'source_path': f'{source}[{index}].{field}', 'text': str(record.get(field, '')),
+             'match_type': match_type, 'record_index': index}
+            for field in fields if record.get(field) not in (None, '')]
+
+
+def _charge_relation(ctx, binding, runtime, mode):
+    source = runtime['source_path']
+    name_field = runtime['field_path']
+    if not isinstance(ctx, dict) or source not in ctx or not isinstance(ctx.get(source), list):
+        return False, True, [], 'The charge record collection was unavailable.', [], {}
+    records = _charge_records(ctx, source)
+    if mode == 'charge_same_day_relation':
+        target = [(i, r, _date(r.get(runtime['date_field']))) for i, r in records
+                  if _charge_item_matches(r, runtime, role='target')]
+        related = [(i, r, _date(r.get(runtime['date_field']))) for i, r in records
+                   if _charge_item_matches(r, runtime, role='related')]
+        if any(day is None for _, _, day in [*target, *related]):
+            return False, True, [], 'A relevant charge record has no usable charge date.', [], {
+                'kind': 'same_day_relation',
+            }
+        def effective_by_day(items):
+            grouped = {}
+            for index, record, day in items:
+                grouped.setdefault(day, []).append((index, record))
+            return {
+                day: rows for day, rows in grouped.items()
+                if sum(_effective_measure(record, runtime) for _, record in rows) > 0
+            }
+        target_days = effective_by_day(target)
+        related_days = effective_by_day(related)
+        same_days = sorted(set(target_days) & set(related_days))
+        matched_rows = [
+            row for day in same_days
+            for row in [*target_days[day], *related_days[day]]
+        ]
+        evidence = [entry for i, r in matched_rows for entry in _record_evidence(
+            source, i, r,
+            [name_field, runtime.get('code_field'), runtime['date_field'],
+             runtime.get('quantity_field'), runtime.get('amount_field')],
+            'same_day',
+        )]
+        metrics = {
+            'kind': 'same_day_relation',
+            'overlapping_dates': [day.isoformat() for day in same_days],
+            'target_items': sorted({
+                str(record.get(name_field) or '')
+                for day in same_days for _, record in target_days[day]
+                if str(record.get(name_field) or '')
+            }),
+            'related_items': sorted({
+                str(record.get(name_field) or '')
+                for day in same_days for _, record in related_days[day]
+                if str(record.get(name_field) or '')
+            }),
+        }
+        return bool(same_days), False, evidence, (
+            'Related charge items were found on the same calendar day.' if same_days
+            else 'No related charge item was found on the same day.'), [], metrics
+    if mode == 'charge_frequency_limit':
+        matched = [(i, r, _date(r.get(runtime['date_field'])))
+                   for i, r in records if _charge_item_matches(r, runtime)]
+        parsed = []
+        for i, record, day in matched:
+            quantity = _number(record.get(runtime['quantity_field']))
+            if day is None or quantity is None:
+                return False, True, [], 'A matching charge has no usable date or quantity.', [], {
+                    'kind': 'frequency_limit',
+                    'allowed_quantity': runtime.get('max_quantity'),
+                    'window_days': runtime.get('window_days'),
+                }
+            parsed.append((i, record, day, quantity))
+        if not parsed:
+            return True, False, [], 'No matching charge item required a frequency check.', [], {
+                'kind': 'frequency_limit',
+                'actual_quantity': 0,
+                'allowed_quantity': runtime.get('max_quantity'),
+                'window_days': runtime.get('window_days'),
+                'record_count': 0,
+            }
+        window_days = int(runtime['window_days'])
+        totals = [(start, sum(quantity for _, _, day, quantity in parsed
+                              if start <= day < start + timedelta(days=window_days)))
+                  for start in sorted({day for _, _, day, _ in parsed})]
+        maximum = max(0.0, max(total for _, total in totals))
+        value = maximum <= float(runtime['max_quantity'])
+        evidence = [entry for i, r, _, _ in parsed for entry in
+                    _record_evidence(source, i, r, [name_field, runtime['date_field'], runtime['quantity_field']], 'rolling_window')]
+        return value, False, evidence, (
+            f'Maximum quantity in a {window_days}-day window was {maximum:g}; '
+            f'the limit is {float(runtime["max_quantity"]):g}.'), [], {
+                'kind': 'frequency_limit',
+                'actual_quantity': maximum,
+                'allowed_quantity': float(runtime['max_quantity']),
+                'window_days': window_days,
+                'record_count': len(parsed),
+            }
+    matched = [(i, r) for i, r in records if _charge_item_matches(r, runtime)]
+    if not matched:
+        return True, False, [], 'No matching surcharge item was billed.', [], {
+            'kind': 'surcharge_limit', 'matching_record_count': 0,
+            'allowed_maximum': runtime.get('threshold'),
+        }
+    active = _net_active_records(matched, runtime)
+    if not active:
+        return True, False, [], 'All matching surcharge charges were fully reversed.', [], {
+            'kind': 'surcharge_limit', 'matching_record_count': 0,
+            'allowed_maximum': runtime.get('threshold'),
+        }
+    outcomes = []
+    for index, record in active:
+        unit_price = _number(record.get(runtime['unit_price_field']))
+        quantity = _number(record.get(runtime['quantity_field']))
+        total = _number(record.get(runtime['amount_field']))
+        comparison_value = unit_price
+        basis = 'unit_price'
+        if comparison_value is None and total is not None and quantity not in (None, 0):
+            comparison_value = abs(total / quantity)
+            basis = 'derived_unit_price'
+        outcome = (
+            None if comparison_value is None
+            else _compare(comparison_value, runtime['operator'], runtime['threshold'])
+        )
+        outcomes.append((index, record, outcome, comparison_value, basis))
+    if any(outcome is None for _, _, outcome, _, _ in outcomes):
+        evidence = [entry for i, r, _, _, _ in outcomes for entry in _record_evidence(
+            source, i, r,
+            [name_field, runtime.get('code_field'), runtime.get('unit_price_field'),
+             runtime.get('quantity_field'), runtime.get('amount_field'), runtime.get('date_field')],
+            'amount_unavailable',
+        )]
+        return False, True, evidence, 'A matching surcharge has no comparable unit price.', [], {
+            'kind': 'surcharge_limit',
+            'allowed_maximum': runtime.get('threshold'),
+            'matching_record_count': len(outcomes),
+        }
+    value = all(outcome for _, _, outcome, _, _ in outcomes)
+    evidence = [entry for i, r, _, _, _ in outcomes for entry in _record_evidence(
+        source, i, r,
+        [name_field, runtime.get('code_field'), runtime.get('unit_price_field'),
+         runtime.get('quantity_field'), runtime.get('amount_field'), runtime.get('date_field')],
+        'unit_price_comparison',
+    )]
+    excess = max(
+        (comparison_value - float(runtime['threshold']) for _, _, outcome, comparison_value, _ in outcomes if not outcome),
+        default=0,
+    )
+    actual = max((comparison_value for _, _, _, comparison_value, _ in outcomes if comparison_value is not None), default=None)
+    return value, False, evidence, (
+        'All matching surcharge unit prices satisfy the policy limit.' if value
+        else f'A matching surcharge unit price exceeds the policy limit by {excess:g}.'), [], {
+            'kind': 'surcharge_limit',
+            'actual_surcharge': actual,
+            'allowed_maximum': float(runtime['threshold']),
+            'excess_charge': excess,
+            'matching_record_count': len(outcomes),
+        }
+
+
 def evaluate_binding(ctx, binding, llm=None):
     runtime = binding.get('runtime') or {}
     mode = runtime.get('mode', 'list_filter')
@@ -101,7 +376,37 @@ def evaluate_binding(ctx, binding, llm=None):
     evidence = []
     insufficient = False
     reason = ''
-    if mode == 'llm_bool':
+    metrics = {}
+    if mode in {'charge_same_day_relation', 'charge_frequency_limit', 'charge_surcharge_limit'}:
+        value, insufficient, evidence, reason, checked_records, metrics = _charge_relation(ctx, binding, runtime, mode)
+    elif (
+        mode == 'list_filter'
+        and runtime.get('source_path') == '收费报告'
+        and runtime.get('match_strategy')
+    ):
+        source = runtime['source_path']
+        if not isinstance(ctx, dict) or source not in ctx or not isinstance(ctx.get(source), list):
+            value, insufficient = False, True
+            reason = 'The charge record collection was unavailable.'
+            checked_records = []
+        else:
+            records = _charge_records(ctx, source)
+            matched = [(index, record) for index, record in records
+                       if _charge_item_matches(record, runtime)]
+            active = _net_active_records(matched, runtime)
+            value, insufficient = bool(active), False
+            reason = 'Matching active charge record found.' if value else 'No matching active charge record was found.'
+            evidence = [entry for index, record in active for entry in _record_evidence(
+                source, index, record,
+                [runtime['field_path'], runtime.get('code_field'), runtime.get('time_field')],
+                'charge_item_match',
+            )]
+            checked_records = [
+                {'source_path': f"{source}[{index}].{runtime['field_path']}",
+                 'text': str(record.get(runtime['field_path']) or '')}
+                for index, record in records
+            ]
+    elif mode == 'llm_bool':
         passages = [{'path': path, 'text': str(value)} for path, value in entries]
         answer = (llm or llm_evidence)(passages, runtime['question'])
         value = bool(answer.get('value'))
@@ -129,13 +434,14 @@ def evaluate_binding(ctx, binding, llm=None):
     else:
         return {'value': False, 'insufficient_evidence': True, 'status': 'insufficient_evidence',
                 'evidence': [], 'reason': f'Unsupported execution mode: {mode}'}
-    checked_records = ([{'source_path': path, 'text': str(raw)} for path, raw in entries]
-                       if mode in ('list_filter', 'list_membership') else [])
+    if mode not in {'charge_same_day_relation', 'charge_frequency_limit', 'charge_surcharge_limit'}:
+        checked_records = ([{'source_path': path, 'text': str(raw)} for path, raw in entries]
+                           if mode in ('list_filter', 'list_membership') else [])
     return {'value': value, 'insufficient_evidence': insufficient,
             'status': 'insufficient_evidence' if insufficient else ('satisfied' if value else 'unsatisfied'),
             'function': binding.get('audit_function'), 'evidence': evidence, 'reason': reason,
             'searched_paths': [item['path'] for item in _sources(binding)],
-            'checked_records': checked_records}
+            'checked_records': checked_records, 'metrics': metrics}
 
 
 def execute_compiled_plan(ctx, plan):
@@ -209,7 +515,7 @@ def execute_compiled_plan(ctx, plan):
     highlights = [{'field_path': '$.' + entry['source_path'], 'highlighted_text': entry['text']}
                   for result in [applicability, *results.values()] for entry in result.get('evidence', [])
                   if entry.get('source_path') and entry.get('text')]
-    return {'is_applicable': applicable or app_unknown, 'is_compliant': state is True,
+    return {'is_applicable': applicable or app_unknown, 'is_compliant': status == 'compliant',
             'failure_message': reason, 'review_status': status,
             'evidence': {'applicability': applicability, 'atomic_results': results,
                          'highlights': highlights, 'evaluated_atomic_ids': list(results),

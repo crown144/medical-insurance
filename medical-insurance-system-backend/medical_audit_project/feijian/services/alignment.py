@@ -7,9 +7,12 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from openai import OpenAI
 from results.models import Result
+from rules.models import Rule
 from rules.services.agenta_service import AgentAService
+from tasks.models import Task
 
 from ..models import FeiJianImportBatch, FeiJianRawRecord
+from .replay_readiness import READY, assess_replay_readiness
 
 
 CATEGORY_ALIASES = {
@@ -83,6 +86,8 @@ MATCHED = 'matched'
 PARTIAL = 'partial'
 UNMATCHED = 'unmatched'
 SYSTEM_ONLY = 'system-only'
+DISAGREEMENT = 'disagreement'
+NOT_EVALUATED = 'not_evaluated'
 LLM_TOP_CANDIDATE_COUNT = 3
 
 MATCH_STATUS_LABELS = {
@@ -90,6 +95,8 @@ MATCH_STATUS_LABELS = {
     PARTIAL: '部分匹配',
     UNMATCHED: '仅飞检发现',
     SYSTEM_ONLY: '系统额外发现',
+    DISAGREEMENT: '执行结果不一致',
+    NOT_EVALUATED: '未评估',
 }
 
 
@@ -112,6 +119,12 @@ def align_batch_results(
     if not feijian_records:
         return _empty_response(batch, task_id, '当前导入批次没有可对齐的住院号')
 
+    readiness_by_record = {
+        item.record_id: item
+        for item in assess_replay_readiness(feijian_records, Rule.objects.filter(status=True))
+    }
+    task = Task.objects.filter(id=task_id).only('status').first() if task_id else None
+    task_failed = bool(task and task.status == Task.Status.FAILED)
     hospitalization_ids = sorted({r.hospitalization_no for r in feijian_records})
     system_results = list(
         Result.objects.filter(
@@ -130,19 +143,58 @@ def align_batch_results(
     llm_enabled = use_llm and _has_llm_config()
 
     for record in feijian_records:
-        candidates = results_by_hos.get(record.hospitalization_no, [])
+        readiness = readiness_by_record.get(record.id)
+        if readiness and readiness.status != READY:
+            alignments.append(_build_not_evaluated_alignment(record, readiness.status, readiness.reason))
+            continue
+        if task_id is None:
+            alignments.append(_build_not_evaluated_alignment(record, 'execution_unavailable', 'No audit task is available for comparison.'))
+            continue
+        if task_failed:
+            alignments.append(_build_not_evaluated_alignment(record, 'execution_failed', 'The audit task failed before this historical finding could be compared.'))
+            continue
+        # A persisted violation result can align to at most one historical
+        # finding.  Exclude results already consumed above before looking for
+        # a text-similarity fallback, otherwise a later disagreement row can
+        # incorrectly expose the first row's detail view.
+        candidates = [
+            result for result in results_by_hos.get(record.hospitalization_no, [])
+            if result.id not in used_result_ids
+        ]
+        # A replay task persists the rule IDs selected for each historical row.
+        # This is stronger and less language-sensitive than a second round of
+        # free-text comparison: if the executed violation belongs to that
+        # scoped rule, it is the corresponding historical instance.
+        scoped_candidates = [
+            result for result in candidates
+            if result.id not in used_result_ids
+            and readiness
+            and result.rule_id in readiness.rule_ids
+        ]
+        if scoped_candidates:
+            scoped_result = scoped_candidates[0]
+            used_result_ids.add(scoped_result.id)
+            alignments.append(_build_alignment(
+                record,
+                scoped_result,
+                MATCHED,
+                1.0,
+                ['The replay-scoped rule and executed rule are identical.'],
+            ))
+            continue
         best_result, score, reasons = _find_best_match(
             record,
             candidates,
             llm_cache=llm_cache if llm_enabled else None,
         )
 
-        if best_result and score >= 0.45:
+        if best_result and score >= 0.75:
             used_result_ids.add(best_result.id)
-            status = MATCHED if score >= 0.75 else PARTIAL
-            alignments.append(_build_alignment(record, best_result, status, score, reasons))
+            alignments.append(_build_alignment(record, best_result, MATCHED, score, reasons))
+        elif best_result:
+            alignments.append(_build_alignment(record, best_result, DISAGREEMENT, score, reasons + ['A system finding exists, but it does not identify the same historical instance.']))
         else:
-            alignments.append(_build_alignment(record, None, UNMATCHED, score, reasons))
+            alignments.append(_build_alignment(record, None, DISAGREEMENT, score, reasons + ['Audit execution completed without a corresponding violation result.']))
 
     feijian_hos_ids = {record.hospitalization_no for record in feijian_records}
     for result in system_results:
@@ -487,6 +539,13 @@ def _build_alignment(
         'systemCategory': system_category,
         'matchStatus': status,
         'matchStatusLabel': MATCH_STATUS_LABELS[status],
+        'comparisonStatus': 'matched' if status == MATCHED else 'disagreement',
+        'comparisonReasonCode': 'instance_matched' if status == MATCHED else 'no_corresponding_instance',
+        'comparisonReason': (
+            'The historical finding was reproduced by the corresponding RuleFlow result.'
+            if status == MATCHED
+            else 'Rule execution completed, but no corresponding historical violation was detected.'
+        ),
         'matchScore': round(score, 3),
         'matchReasons': reasons,
         'matchDebug': {
@@ -520,6 +579,9 @@ def _build_system_only_alignment(result: Result) -> Dict[str, Any]:
         'systemCategory': system_category,
         'matchStatus': SYSTEM_ONLY,
         'matchStatusLabel': MATCH_STATUS_LABELS[SYSTEM_ONLY],
+        'comparisonStatus': SYSTEM_ONLY,
+        'comparisonReasonCode': 'system_extra',
+        'comparisonReason': 'RuleFlow found an additional violation with no corresponding historical finding.',
         'matchScore': 0,
         'matchDebug': {
             'feijianText': '',
@@ -533,11 +595,45 @@ def _build_system_only_alignment(result: Result) -> Dict[str, Any]:
     }
 
 
+def _build_not_evaluated_alignment(
+    record: FeiJianRawRecord,
+    reason_code: str,
+    reason: str,
+) -> Dict[str, Any]:
+    return {
+        'id': f'f{record.id}-not-evaluated',
+        'feijianRecordId': record.id,
+        'systemResultId': None,
+        'auditTaskId': record.audit_task_id,
+        'hospitalizationNo': record.hospitalization_no,
+        'patientName': record.patient_name,
+        'hospitalName': record.hospital_name,
+        'feijianIssue': record.issue_description or record.issue_category,
+        'feijianAmount': float(record.involved_amount or 0),
+        'feijianCategory': canonical_category(_join_text(record.issue_category, record.issue_description)) or record.issue_category,
+        'systemViolationItem': '',
+        'systemIssue': '',
+        'systemAmount': 0,
+        'systemCategory': '',
+        'matchStatus': NOT_EVALUATED,
+        'matchStatusLabel': MATCH_STATUS_LABELS[NOT_EVALUATED],
+        'comparisonStatus': NOT_EVALUATED,
+        'comparisonReasonCode': reason_code,
+        'comparisonReason': reason,
+        'matchScore': 0,
+        'matchReasons': [reason],
+        'matchDebug': {},
+    }
+
+
 def _build_summary(items: List[Dict[str, Any]]) -> Dict[str, Any]:
-    total = len(items)
-    matched = sum(1 for item in items if item['matchStatus'] == MATCHED)
-    partial = sum(1 for item in items if item['matchStatus'] == PARTIAL)
-    unmatched = sum(1 for item in items if item['matchStatus'] == UNMATCHED)
+    historical_items = [item for item in items if item.get('feijianRecordId') is not None]
+    total = len(historical_items)
+    matched = sum(1 for item in historical_items if item['matchStatus'] == MATCHED)
+    partial = sum(1 for item in historical_items if item['matchStatus'] == PARTIAL)
+    unmatched = sum(1 for item in historical_items if item['matchStatus'] == UNMATCHED)
+    disagreement = sum(1 for item in historical_items if item['matchStatus'] in {DISAGREEMENT, PARTIAL, UNMATCHED})
+    not_evaluated = sum(1 for item in historical_items if item['matchStatus'] == NOT_EVALUATED)
     system_only = sum(1 for item in items if item['matchStatus'] == SYSTEM_ONLY)
     aligned = matched + partial
     return {
@@ -545,8 +641,10 @@ def _build_summary(items: List[Dict[str, Any]]) -> Dict[str, Any]:
         'matched': matched,
         'partial': partial,
         'unmatched': unmatched,
+        'disagreement': disagreement,
+        'notEvaluated': not_evaluated,
         'systemOnly': system_only,
-        'alignmentRate': round(aligned * 100 / total, 2) if total else 0,
+        'alignmentRate': round(matched * 100 / (total - not_evaluated), 2) if total > not_evaluated else 0,
         'diffCount': unmatched + system_only + partial,
         'unresolvedDiffCount': unmatched + system_only + partial,
     }

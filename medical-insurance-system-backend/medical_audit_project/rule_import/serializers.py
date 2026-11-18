@@ -1,7 +1,10 @@
 from rest_framework import serializers
 
 from .models import ExtractedRule, RuleImportTask
-from .services.rule_discovery import translate_rule_text
+from .services.rule_discovery import (
+    normalize_constraint_translation,
+    translate_rule_text,
+)
 
 
 class RuleImportTaskSerializer(serializers.ModelSerializer):
@@ -43,7 +46,11 @@ class ExtractedRuleSerializer(serializers.ModelSerializer):
 
     def get_constraint_value_en(self, obj):
         value = (obj.source or {}).get('constraint_value_en')
-        return value or translate_rule_text(obj.constraint_value)
+        return normalize_constraint_translation(
+            obj.constraint_value,
+            value,
+            obj.evidence,
+        )
 
 
 class UploadSerializer(serializers.Serializer):

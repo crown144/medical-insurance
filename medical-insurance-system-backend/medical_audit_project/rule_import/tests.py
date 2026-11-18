@@ -7,6 +7,7 @@
     python manage.py test rule_import
 """
 
+import json
 import tempfile
 from unittest import mock
 
@@ -113,6 +114,37 @@ class OutputParsingTests(TestCase):
         self.assertEqual(rules[0]['constrained_object'], '胃肠减压')
         self.assertEqual(rules[0]['rule_type'], 'DUPLICATE_CHARGE')
         self.assertTrue(rules[0]['fallback'])
+
+    @mock.patch('rule_import.services.rule_discovery.call_llm')
+    def test_rule_discovery_preserves_same_day_scope_in_english(self, mock_call_llm):
+        from .services.rule_discovery import extract_rules_from_table
+
+        mock_call_llm.return_value = json.dumps([{
+            'rule_type': 'DUPLICATE_CHARGE',
+            'constrained_object': '急诊监护费',
+            'constrained_object_en': 'Emergency monitoring fee',
+            'constraint_value': '不得与普通病房床位费同时收费',
+            'constraint_value_en': 'Cannot be charged simultaneously with General Ward Bed Fee',
+            'evidence': {
+                '备注': '急诊监护费单日不得与普通病房床位费同时收费',
+            },
+        }], ensure_ascii=False)
+        rules = extract_rules_from_table({
+            'headers': ['项目名称', '备注'],
+            'rows': [{
+                '项目名称': '急诊监护费',
+                '备注': '单日不得与普通病房床位费同时收费',
+            }],
+        })
+
+        self.assertEqual(
+            rules[0]['constraint_value'],
+            '单日不得与普通病房床位费同时收费',
+        )
+        self.assertEqual(
+            rules[0]['constraint_value_en'],
+            'May not be charged on the same day as the general ward bed fee',
+        )
 
     def test_save_is_idempotent_on_rerun(self):
         task = RuleImportTask.objects.create(task_name='t2')

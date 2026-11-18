@@ -84,6 +84,16 @@ OBJECT_PROFILES = [
         'keywords': ('arterial pressure injection', '动脉加压注射'),
         'match_values': ['动脉加压注射', 'Arterial pressure injection'],
     },
+    {
+        'kind': 'charge',
+        'keywords': ('glycated hemoglobin assay', 'glycated hemoglobin test', '糖化血红蛋白测定'),
+        'match_values': ['糖化血红蛋白测定', 'Glycated Hemoglobin Assay'],
+    },
+    {
+        'kind': 'charge',
+        'keywords': ('emergency monitoring fee', '急诊监护费'),
+        'match_values': ['急诊监护费', 'Emergency Monitoring Fee'],
+    },
 ]
 
 
@@ -188,6 +198,38 @@ CONSTRAINT_PROFILES = [
         },
     },
     {
+        'capability_id': 'charge_same_day_relation',
+        'keywords': ('emergency consultation fee', '急诊诊查费'),
+        'parameters': {
+            'target_match_values': ['急诊监护费', 'Emergency Monitoring Fee'],
+            'related_match_values': ['急诊诊查费', 'Emergency Consultation Fee'],
+        },
+    },
+    {
+        'capability_id': 'charge_frequency_limit',
+        'keywords': ('7-day period', '7 day period', '7 days', '7天', '限制次数为1'),
+        'parameters': {
+            'match_values': ['糖化血红蛋白测定', 'Glycated Hemoglobin Assay'],
+            'window_days': 7, 'max_quantity': 1,
+        },
+    },
+    {
+        'capability_id': 'charge_surcharge_limit',
+        'keywords': ('immunological method', 'immunological-method', 'immunoassay', '免疫学方法', '免疫法'),
+        'parameters': {
+            'match_values': ['免疫学方法加收', '免疫化学法加收', '免疫法加收', 'Immunological Method Surcharge'],
+            'operator': '<=', 'threshold': 10,
+        },
+    },
+    {
+        'capability_id': 'charge_surcharge_limit',
+        'keywords': ('chromatography method', 'chromatography-method', 'chromatography', '色谱法'),
+        'parameters': {
+            'match_values': ['色谱法加收', 'Chromatography Method Surcharge'],
+            'operator': '<=', 'threshold': 15,
+        },
+    },
+    {
         'capability_id': 'charge_record_filtering',
         'keywords': ('arterial blood collection', '动脉采血'),
         'parameters': {
@@ -214,6 +256,12 @@ TRACEABLE_ALIAS_GROUPS = [
     ('静脉采血', 'Venous blood collection'),
     ('动脉加压注射', 'Arterial pressure injection'),
     ('动脉采血', 'Arterial blood collection'),
+    ('糖化血红蛋白测定', 'Glycated Hemoglobin Assay', 'Glycated Hemoglobin Test'),
+    ('急诊监护费', 'Emergency Monitoring Fee'),
+    ('急诊诊查费', 'Emergency Consultation Fee'),
+    ('普通病房床位费', 'General Ward Bed Fee'),
+    ('免疫学方法加收', '免疫化学法加收', '免疫法加收', 'Immunological Method Surcharge'),
+    ('色谱法加收', 'Chromatography Method Surcharge'),
 ]
 
 
@@ -281,6 +329,8 @@ def resolve_applicability_binding(irr: dict[str, str]) -> dict[str, Any]:
             ),
             None,
         )
+    if strategy and strategy['object_kind'] == 'charge' and object_text and not profile:
+        profile = {'match_values': [object_text]}
     if not strategy or not profile:
         return _unbound_applicability(
             object_text,
@@ -295,6 +345,12 @@ def resolve_applicability_binding(irr: dict[str, str]) -> dict[str, Any]:
     }
     if capability_id == 'charge_record_filtering':
         parameters['relation'] = 'exists'
+        parameters['match_strategy'] = (
+            'base_with_qualifiers'
+            if strategy['name'] == 'duplicate_charge'
+            else 'normalized_exact'
+        )
+        parameters['item_codes'] = []
     return materialize_binding(
         capability_id,
         parameters,
@@ -306,11 +362,16 @@ def resolve_applicability_binding(irr: dict[str, str]) -> dict[str, Any]:
 
 def resolve_constraint_bindings(
     atomic_constraints: list[dict[str, str]],
+    irr: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     bindings = []
     for atom in atomic_constraints:
         searchable = atom['normalized_constraint'].lower()
-        profile = next(
+        trace_text = ' '.join((searchable, atom['source_span'].lower(),
+                               (irr or {}).get('constraint_object', '').lower(),
+                               (irr or {}).get('constraint_condition', '').lower()))
+        profile = _derive_charge_profile(atom, irr or {})
+        profile = profile or next(
             (
                 item for item in CONSTRAINT_PROFILES
                 if any(keyword.lower() in searchable for keyword in item['keywords'])
@@ -318,10 +379,9 @@ def resolve_constraint_bindings(
             None,
         )
         if profile is None:
-            source_text = atom['source_span'].lower()
             source_matches = [
                 item for item in CONSTRAINT_PROFILES
-                if any(keyword.lower() in source_text for keyword in item['keywords'])
+                if any(keyword.lower() in trace_text for keyword in item['keywords'])
             ]
             if len(source_matches) == 1:
                 profile = source_matches[0]
@@ -331,13 +391,112 @@ def resolve_constraint_bindings(
                 'No approved EMR capability matches this constraint.',
             ))
             continue
+        parameters = deepcopy(profile['parameters'])
+        if profile['capability_id'] == 'charge_surcharge_limit' and 'base_match_values' not in parameters:
+            parameters['base_match_values'] = [(irr or {}).get('constraint_object', '')]
+            parameters['method_match_values'] = parameters.pop('match_values', [])
+            parameters['item_codes'] = []
         bindings.append(materialize_binding(
             profile['capability_id'],
-            deepcopy(profile['parameters']),
+            parameters,
             role='constraint',
             atom=atom,
         ))
     return bindings
+
+
+def _derive_charge_profile(
+    atom: dict[str, str], irr: dict[str, str],
+) -> dict[str, Any] | None:
+    category = irr.get('rule_category', '').strip().lower()
+    object_text = irr.get('constraint_object', '').strip()
+    condition = irr.get('constraint_condition', '').strip()
+    normalized_atom = str(atom.get('normalized_constraint') or '').lower()
+    full_text = f'{object_text} {condition}'.lower()
+    if not object_text or not condition:
+        return None
+    if category in {'excessive frequency billing', '超频次收费'}:
+        window_match = re.search(r'(?:周期(?:为)?\s*)?(\d+(?:\.\d+)?)\s*天', condition)
+        if not window_match:
+            window_match = re.search(r'(\d+(?:\.\d+)?)\s*[- ]?day', full_text)
+        maximum_match = re.search(r'(?:限制次数(?:为)?|最多(?:收费)?|不超过|上限(?:数量)?)\s*(\d+(?:\.\d+)?)', condition)
+        if not maximum_match:
+            maximum_match = re.search(r'(?:max(?:imum)?|at most|no more than)\D*(\d+(?:\.\d+)?)', full_text)
+        if window_match and maximum_match:
+            return {
+                'capability_id': 'charge_frequency_limit',
+                'parameters': {
+                    'match_values': [object_text],
+                    'window_days': float(window_match.group(1)),
+                    'max_quantity': float(maximum_match.group(1)),
+                    'item_codes': [],
+                },
+            }
+    if category in {'duplicate charge', '重复收费'} and any(
+        marker in full_text for marker in ('同日', '单日', '同一自然日', 'same day', 'calendar day')
+    ):
+        related_match = re.search(r'不得与[“"\']?(.+?)[”"\']?同时收费', condition)
+        related = related_match.group(1).strip() if related_match else ''
+        if not related:
+            pair_match = re.search(r'([^，,。；;]+?)与([^，,。；;]+?)不得同时收费', condition)
+            if pair_match:
+                pair = [item.strip(' “”"') for item in pair_match.groups()]
+                related = next(
+                    (item for item in pair if object_text not in item and item not in object_text),
+                    pair[-1],
+                )
+        if not related:
+            english_match = re.search(r'(?:with|and)\s+(.+?)\s+(?:on|during)\s+the\s+same\s+day', condition, re.I)
+            related = english_match.group(1).strip() if english_match else ''
+        if related:
+            return {
+                'capability_id': 'charge_same_day_relation',
+                'parameters': {
+                    'target_match_values': [object_text],
+                    'related_match_values': [related],
+                    'target_item_codes': [], 'related_item_codes': [],
+                },
+            }
+    if category in {'over-standard charge', '超标准收费'}:
+        candidates = []
+        for fragment in re.split(r'[，,；;]', condition):
+            match = re.search(r'(.+?)加收\s*(\d+(?:\.\d+)?)\s*元', fragment.strip())
+            if match:
+                method = match.group(1).strip(' ：:、')
+                candidates.append((method, float(match.group(2))))
+        # The source span may contain every method/amount in the policy.  Select
+        # among multiple surcharge clauses from the atom's own normalized
+        # meaning, otherwise both atoms can accidentally bind to clause one.
+        for method, threshold in candidates:
+            method_key = method.lower().replace('方法', '').replace('法', '')
+            number_marker = f'{threshold:g}'
+            comparable_atom = normalized_atom.replace('method', '').replace('-', ' ')
+            if (
+                method.lower() in normalized_atom
+                or (method_key and method_key in comparable_atom)
+                or number_marker in normalized_atom
+            ):
+                return {
+                    'capability_id': 'charge_surcharge_limit',
+                    'parameters': {
+                        'base_match_values': [object_text],
+                        'method_match_values': [f'{method}加收'],
+                        'item_codes': [],
+                        'operator': '<=', 'threshold': threshold,
+                    },
+                }
+        if len(candidates) == 1:
+            method, threshold = candidates[0]
+            return {
+                'capability_id': 'charge_surcharge_limit',
+                'parameters': {
+                    'base_match_values': [object_text],
+                    'method_match_values': [f'{method}加收'],
+                    'item_codes': [],
+                    'operator': '<=', 'threshold': threshold,
+                },
+            }
+    return None
 
 
 def validate_and_materialize_binding_plan(
@@ -435,16 +594,20 @@ def materialize_binding(
         raise ValueError(f'Unknown capability_id {capability_id}.')
 
     parameters = deepcopy(parameters)
-    if 'match_values' in parameters:
-        parameters['match_values'] = _expand_approved_aliases(
-            parameters['match_values']
-        )
+    for key in (
+        'match_values', 'target_match_values', 'related_match_values',
+        'base_match_values', 'method_match_values',
+    ):
+        if key in parameters:
+            parameters[key] = _expand_approved_aliases(parameters[key])
     runtime = deepcopy(capability['runtime'])
     function_parameters = deepcopy(parameters)
     if capability_id in {'medication_name_matching', 'diagnosis_name_matching'}:
         runtime['match_values'] = deepcopy(parameters['match_values'])
     elif capability_id == 'charge_record_filtering':
         runtime['match_values'] = deepcopy(parameters['match_values'])
+        runtime['match_strategy'] = parameters.get('match_strategy', 'contains')
+        runtime['item_codes'] = deepcopy(parameters.get('item_codes', []))
         relation = parameters.get('relation', 'exists')
         runtime['relation'] = (
             'same_time_with_applicability'
@@ -472,6 +635,28 @@ def materialize_binding(
         })
     elif capability_id == 'list_membership':
         runtime['expected_values'] = deepcopy(parameters['expected_values'])
+    elif capability_id == 'charge_same_day_relation':
+        runtime.update({
+            'target_match_values': deepcopy(parameters['target_match_values']),
+            'related_match_values': deepcopy(parameters['related_match_values']),
+            'target_item_codes': deepcopy(parameters.get('target_item_codes', [])),
+            'related_item_codes': deepcopy(parameters.get('related_item_codes', [])),
+        })
+    elif capability_id == 'charge_frequency_limit':
+        runtime.update({
+            'match_values': deepcopy(parameters['match_values']),
+            'window_days': parameters['window_days'],
+            'max_quantity': parameters['max_quantity'],
+            'item_codes': deepcopy(parameters.get('item_codes', [])),
+        })
+    elif capability_id == 'charge_surcharge_limit':
+        runtime.update({
+            'base_match_values': deepcopy(parameters['base_match_values']),
+            'method_match_values': deepcopy(parameters['method_match_values']),
+            'item_codes': deepcopy(parameters.get('item_codes', [])),
+            'operator': parameters['operator'],
+            'threshold': parameters['threshold'],
+        })
     elif capability_id == 'clinical_text_semantic_assessment':
         runtime['question'] = parameters['question']
 
@@ -488,6 +673,23 @@ def materialize_binding(
         for source in (runtime.get('source_paths') or [runtime.get('source_path')])
         if source and runtime.get('field_path')
     ]
+    if capability_id == 'charge_same_day_relation':
+        paths = [f"{runtime['source_path']}.{runtime['field_path']}",
+                 f"{runtime['source_path']}.{runtime['date_field']}",
+                 f"{runtime['source_path']}.{runtime['quantity_field']}",
+                 f"{runtime['source_path']}.{runtime['amount_field']}"]
+    elif capability_id == 'charge_frequency_limit':
+        paths = [f"{runtime['source_path']}.{runtime['field_path']}",
+                 f"{runtime['source_path']}.{runtime['date_field']}",
+                 f"{runtime['source_path']}.{runtime['quantity_field']}"]
+    elif capability_id == 'charge_surcharge_limit':
+        paths = [f"{runtime['source_path']}.{runtime['field_path']}",
+                 f"{runtime['source_path']}.{runtime['unit_price_field']}",
+                 f"{runtime['source_path']}.{runtime['quantity_field']}",
+                 f"{runtime['source_path']}.{runtime['amount_field']}",
+                 f"{runtime['source_path']}.{runtime['date_field']}"]
+    if runtime.get('code_field'):
+        paths.insert(1, f"{runtime['source_path']}.{runtime['code_field']}")
     evidence_sources = [
         {'data_source': path.rsplit('.', 1)[0],
          'field': path.rsplit('.', 1)[1], 'path': path}
@@ -708,7 +910,8 @@ def _validate_parameter_traceability(
     if 'threshold' in parameters:
         numeric_values.append(parameters['threshold'])
     numeric_values.extend(
-        parameters[name] for name in ('lower', 'upper') if name in parameters
+        parameters[name] for name in ('lower', 'upper', 'window_days', 'max_quantity')
+        if name in parameters
     )
     for value in numeric_values:
         if float(value) not in numbers and not (
@@ -721,6 +924,7 @@ def _validate_parameter_traceability(
     if capability_id in {
         'age_comparison', 'age_range', 'numeric_comparison',
         'statistical_calculation', 'temporal_interval_calculation',
+        'charge_surcharge_limit',
     }:
         operator_items = [
             (name, parameters[name])
@@ -728,12 +932,20 @@ def _validate_parameter_traceability(
             if name in parameters
         ]
         for name, operator in operator_items:
-            if not _operator_is_traceable(operator, lowered, name):
+            surcharge_limit = (
+                capability_id == 'charge_surcharge_limit'
+                and operator == '<='
+                and any(marker in lowered for marker in ('surcharge', 'additional charge', '加收'))
+            )
+            if not surcharge_limit and not _operator_is_traceable(operator, lowered, name):
                 errors.append(
                     f'{prefix}: {name} value {operator!r} is not traceable to the rule text.'
                 )
 
-    for key in ('match_values', 'expected_values'):
+    for key in (
+        'match_values', 'expected_values', 'target_match_values',
+        'related_match_values', 'base_match_values', 'method_match_values',
+    ):
         for value in parameters.get(key, []):
             if not _value_is_traceable(str(value), lowered):
                 errors.append(
@@ -745,6 +957,14 @@ def _validate_parameter_traceability(
         marker in lowered for marker in ('same time', 'simultaneous', '同时', '同一秒', '同日')
     ):
         errors.append(f'{prefix}: same-time relation is not traceable to the rule text.')
+    if capability_id == 'charge_same_day_relation' and not any(
+        marker in lowered for marker in ('same day', 'calendar day', '同日', '单日', '同一自然日')
+    ):
+        errors.append(f'{prefix}: same-day relation is not traceable to the rule text.')
+    if capability_id == 'charge_frequency_limit' and not any(
+        marker in lowered for marker in ('period', 'day', 'frequency', '周期', '天', '频次')
+    ):
+        errors.append(f'{prefix}: rolling frequency window is not traceable to the rule text.')
 
     if capability_id == 'clinical_text_semantic_assessment':
         scope = parameters['evidence_scope']
@@ -820,7 +1040,7 @@ def _deterministic_resolution(
     source: str,
 ) -> dict[str, Any]:
     applicability = resolve_applicability_binding(irr)
-    constraints = resolve_constraint_bindings(atoms)
+    constraints = resolve_constraint_bindings(atoms, irr)
     errors = []
     if applicability['status'] != 'bound':
         errors.append('Applicability: Constraint Object has no approved applicability binding.')

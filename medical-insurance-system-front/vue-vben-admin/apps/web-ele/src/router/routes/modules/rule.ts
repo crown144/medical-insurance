@@ -154,6 +154,7 @@ const ruleLibrary: RouteRecordRaw = {
     title: 'Rule Library',
     icon: 'ant-design:unordered-list-outlined',
     order: 12,
+    hideInMenu: true,
     hideChildrenInMenu: true,
   },
   redirect: '/rule-library/all-rules',

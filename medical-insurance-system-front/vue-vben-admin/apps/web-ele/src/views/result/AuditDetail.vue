@@ -17,6 +17,19 @@ import {
   getViolationReasonEnglish,
 } from '../../config/rule-type';
 
+const props = withDefaults(defineProps<{
+  embedded?: boolean;
+  initialHospitalizationId?: string;
+  initialResultId?: number | string;
+  initialTaskId?: number | string;
+}>(), {
+  embedded: false,
+  initialHospitalizationId: '',
+  initialResultId: '',
+  initialTaskId: '',
+});
+const emit = defineEmits<{ close: [] }>();
+
 const API_BASE_URL = '/api';
 const PATIENT_CASE_API = '/api/cases/patient-case/';
 
@@ -36,6 +49,7 @@ interface AtomicEvidence {
   searched_paths?: string[];
   checked_records?: EvidenceEntry[];
   evidence?: EvidenceEntry[];
+  metrics?: Record<string, any>;
 }
 interface AuditEvidence {
   applicability?: AtomicEvidence;
@@ -60,6 +74,7 @@ interface ViolationItem {
   };
   highlights: Highlight[];
   current_rule_conditions?: Record<string, string>;
+  current_rule_logic_tree?: Record<string, any> | string | null;
   audit_evidence?: AuditEvidence | null;
 }
 
@@ -183,8 +198,8 @@ onUnmounted(() => {
 
 // --- 1. 加载数据 ---
 const loadPageData = async () => {
-  taskId.value = String(route.query.taskId || '');
-  hospitalizationId.value = String(route.query.hospitalizationId || '');
+  taskId.value = String(props.initialTaskId || route.query.taskId || '');
+  hospitalizationId.value = String(props.initialHospitalizationId || route.query.hospitalizationId || '');
 
   if (!taskId.value || !hospitalizationId.value) {
     error.value = 'Missing required parameters.';
@@ -377,8 +392,10 @@ const selectViolation = (v: ViolationItem) => {
 };
 
 watch(
-  () => [route.query.taskId, route.query.hospitalizationId],
-  ([t, h]) => {
+  () => [props.initialTaskId, props.initialHospitalizationId, route.query.taskId, route.query.hospitalizationId],
+  ([propTaskId, propHospitalizationId, routeTaskId, routeHospitalizationId]) => {
+    const t = propTaskId || routeTaskId;
+    const h = propHospitalizationId || routeHospitalizationId;
     if (t && h) {
       selectedViolation.value = null;
       allViolationsInCase.value = [];
@@ -391,13 +408,21 @@ watch(
 
 watch(allViolationsInCase, (newVal) => {
   if (newVal.length > 0 && !selectedViolation.value) {
-    selectViolation(newVal[0]!);
+    const requestedId = String(props.initialResultId || '');
+    selectViolation(newVal.find((item) => String(item.id) === requestedId) || newVal[0]!);
   }
 });
 
-const goBack = () => window.history.back();
+watch(() => props.initialResultId, (requestedId) => {
+  const match = allViolationsInCase.value.find((item) => String(item.id) === String(requestedId));
+  if (match) selectViolation(match);
+});
+
+const goBack = () => props.embedded ? emit('close') : window.history.back();
 
 const formatRuleType = (t?: string) => getRuleTypeLabel(t) || t || 'Rule';
+const isRestrictedMedication = (v?: ViolationItem | null) =>
+  Boolean(v && (v.rule?.type === '超限定用药' || formatRuleType(v.rule?.type) === 'Restricted Medication Use'));
 
 const getViolationName = (v: ViolationItem) => {
   // 1. 尝试从 violation_item (这里假设后端API如果包含了它，需要添加到 ViolationItem 接口定义) 获取
@@ -459,13 +484,41 @@ const relevantIds = computed(() => new Set([
 ]));
 const decisionConditions = computed(() => checkedEvidence.value.filter((item) => relevantIds.value.has(item.id)));
 const supportingConditions = computed(() => checkedEvidence.value.filter((item) => !relevantIds.value.has(item.id)));
+const unmatchedDiagnosisCondition = computed(() =>
+  decisionConditions.value.find((condition) => isUnmatchedDiagnosis(condition)),
+);
 const englishText = (text?: string) => !text ? '' : /[\u3400-\u9fff]/.test(text) ? 'English description unavailable' : text;
 const conditionHeading = (condition: AtomicEvidence) => {
   if (condition.status === 'insufficient_evidence') return 'Insufficient evidence';
   if (isUnmatchedDiagnosis(condition)) return 'Required diagnosis not found';
   return condition.status === 'unsatisfied' ? 'Condition not satisfied' : 'Condition checked';
 };
+const eligibilitySummary = (v: ViolationItem) => {
+  const evidence = v.audit_evidence;
+  const id = evidence?.failed_atomic_ids?.[0] || evidence?.insufficient_atomic_ids?.[0];
+  const item = id ? evidence?.atomic_results?.[id] : undefined;
+  const requirement = englishText(item?.normalized_constraint);
+  if (item?.status === 'insufficient_evidence') {
+    return requirement ? `Evidence is insufficient to establish: ${requirement}` : 'Insufficient evidence; manual review needed.';
+  }
+  if (requirement) {
+    const diagnosis = requirement.replace(/^The patient has (?:a )?diagnosis of /i, '').replace(/\.$/, '');
+    return /diagnosis of /i.test(requirement) ? `${diagnosis} diagnosis not established.` : `Requirement not established: ${requirement}`;
+  }
+  return 'A required eligibility condition was not established.';
+};
 const shortReason = (v: ViolationItem) => {
+  if (isRestrictedMedication(v)) return eligibilitySummary(v);
+  const metric = metricForViolation(v);
+  if (metric?.kind === 'frequency_limit' && metric.actual_quantity != null && metric.window_days != null && metric.allowed_quantity != null) {
+    return `${metric.actual_quantity} charges within ${metric.window_days} days (limit: ${metric.allowed_quantity})`;
+  }
+  if (metric?.kind === 'surcharge_limit' && metric.actual_surcharge != null && metric.allowed_maximum != null) {
+    return `Surcharge: ¥${metric.actual_surcharge} (limit: ¥${metric.allowed_maximum})`;
+  }
+  if (metric?.kind === 'same_day_relation' && metric.overlapping_dates?.length) {
+    return `Related charges on ${metric.overlapping_dates.join(', ')}`;
+  }
   const evidence = v.audit_evidence;
   if (decisionStatus(v) === 'Needs review') return 'Insufficient evidence; manual review needed.';
   const id = evidence?.failed_atomic_ids?.[0];
@@ -475,8 +528,6 @@ const shortReason = (v: ViolationItem) => {
   const reason = getViolationReason(v);
   return englishText(reason.replace(/\bA\d+:\s*/g, '')) || 'See finding details.';
 };
-const comparisonText = (entry: EvidenceEntry) => entry.comparisons?.length
-  ? ` (${entry.comparisons.map(([operator, value]) => `${operator} ${value}`).join(', ')})` : '';
 const statusText = (condition: AtomicEvidence) => condition.status === 'satisfied' ? 'Satisfied' :
   condition.status === 'unsatisfied' ? 'Not satisfied' : condition.status === 'insufficient_evidence' ? 'Insufficient evidence' : 'Checked';
 
@@ -487,18 +538,6 @@ const legacyEvidence = computed<EvidenceEntry[]>(() =>
   })),
 );
 
-// The original values remain available in the medical record. Do not invent
-// a translation when no verified display term is available.
-const evidenceDisplayText = (text: string) => {
-  const clinicalTerms: Record<string, string> = {
-    '非酒精性脂肪性肝病': 'Non-alcoholic fatty liver disease',
-    '肝功能异常': 'Abnormal liver function',
-  };
-  const translated = clinicalTerms[text] || getRuleNameEnglish(text);
-  if (translated && !/[\u3400-\u9fff]/.test(translated)) return translated;
-  return /[\u3400-\u9fff]/.test(text) ? 'English translation unavailable' : text;
-};
-
 const sourceDisplayName = (path: string) => {
   const root = path.replace(/^\$\./, '').split(/[.[]/)[0];
   const labels: Record<string, string> = {
@@ -508,15 +547,221 @@ const sourceDisplayName = (path: string) => {
     医保信息: 'Insurance Information',
     入院记录: 'Admission Record',
     首次病程记录: 'First Progress Note',
+    检验信息: 'Laboratory Results',
+    检验报告: 'Laboratory Results',
+    检查结果: 'Laboratory Results',
+    辅助检查: 'Laboratory Results',
     收费报告: 'Charge Records',
   };
   return labels[root || ''] || 'Medical Record';
 };
+
+interface EvidenceRecordGroup {
+  key: string;
+  root: string;
+  index: number | null;
+  entries: EvidenceEntry[];
+}
+
+const fieldDisplayName = (path: string) => {
+  const segments = path.split('.');
+  const field = segments[segments.length - 1] || '';
+  const labels: Record<string, string> = {
+    收费项目名称: 'Charge Item', 收费日期: 'Charge Date', 项目数量: 'Quantity',
+    项目单价: 'Unit Price', 项目费用: 'Charge Amount', 诊断名称: 'Diagnosis',
+    诊断类型: 'Diagnosis Type', 诊断时间: 'Diagnosis Date', 药品名: 'Medication',
+    药品通用名: 'Generic Drug', 给药时间: 'Administration Time', 剂量: 'Dose',
+    检验项目: 'Test', 检验结果: 'Result', 检验值: 'Result', 单位: 'Unit', 参考范围: 'Reference Range',
+  };
+  return labels[field] || (/^[\x00-\x7F]+$/.test(field) ? field : 'Original field');
+};
+
+const evidenceValueEnglish = (text: string) => {
+  const translated = getRuleNameEnglish(text);
+  if (!translated || /[\u3400-\u9fff]/.test(translated)) return '';
+  return translated.trim().toLowerCase() === text.trim().toLowerCase()
+    ? ''
+    : translated;
+};
+
+const originalEvidenceLabel = (entries: EvidenceEntry[]) =>
+  entries.some((entry) => /[\u3400-\u9fff]/.test(entry.text))
+    ? 'Original Medical Record (Chinese)'
+    : 'Evidence used for audit';
+
+const evidenceEntriesForFinding = computed<EvidenceEntry[]>(() => {
+  const selected = selectedViolation.value;
+  if (!selected) return [];
+  const clinicalConditions = isRestrictedMedication(selected)
+    ? Object.values(selected.audit_evidence?.atomic_results || {})
+    : decisionConditions.value;
+  const entries = [
+    ...(selected.audit_evidence?.applicability?.evidence || []),
+    // Only actual evidence used by an atomic check belongs in the default
+    // evidence panel. checked_records are deliberately excluded here: they
+    // describe the search scope of an unsuccessful diagnosis lookup, not
+    // evidence for or against an unrelated diagnosis.
+    ...clinicalConditions.flatMap((condition) => condition.evidence || []),
+  ];
+  return entries.length ? entries : legacyEvidence.value;
+});
+
+const unmatchedDiagnosisChecks = computed(() => {
+  const selected = selectedViolation.value;
+  if (!selected || !isRestrictedMedication(selected)) return [] as { id: string; description: string; condition: AtomicEvidence }[];
+  return Object.entries(selected.audit_evidence?.atomic_results || {})
+    .filter(([, condition]) => isUnmatchedDiagnosis(condition))
+    .map(([id, condition]) => ({
+      id,
+      description: condition.normalized_constraint || 'Required diagnosis',
+      condition,
+    }));
+});
+
+const groupedEvidence = computed(() => {
+  const groups = new Map<string, EvidenceRecordGroup>();
+  const ungrouped: EvidenceEntry[] = [];
+  for (const entry of evidenceEntriesForFinding.value) {
+    const normalized = entry.source_path.replace(/^\$\.?/, '');
+    const match = normalized.match(/^([^.[\]]+)\[(\d+)\]/);
+    if (!match) {
+      ungrouped.push(entry);
+      continue;
+    }
+    const root = match[1]!;
+    const index = Number(match[2]);
+    const key = `${root}[${index}]`;
+    const group = groups.get(key) || { key, root, index, entries: [] };
+    if (!group.entries.some((item) => item.source_path === entry.source_path && item.text === entry.text)) {
+      group.entries.push(entry);
+    }
+    groups.set(key, group);
+  }
+  return {
+    records: [...groups.values()].sort((a, b) => a.root.localeCompare(b.root) || (a.index ?? 0) - (b.index ?? 0)),
+    ungrouped,
+  };
+});
+
+const viewEvidenceGroup = (group: EvidenceRecordGroup) => {
+  const target = group.entries.find((entry) => evidenceLocation(entry) !== null);
+  if (target) viewEvidenceInRecord(target);
+};
+
+interface EligibilityBranch {
+  id: string;
+  title: string;
+  atoms: { id: string; description: string; status: string; result?: AtomicEvidence }[];
+  status: string;
+}
+
+const logicAlternatives = (node: any): string[][] => {
+  if (typeof node === 'string') return [[node]];
+  if (!node || typeof node !== 'object') return [];
+  const [operator, rawChildren] = Object.entries(node)[0] || [];
+  const children = Array.isArray(rawChildren) ? rawChildren : [rawChildren];
+  if (operator === 'or') return children.flatMap(logicAlternatives);
+  if (operator === 'not') return logicAlternatives(children[0]);
+  return children.reduce<string[][]>((combinations, child) => {
+    const alternatives = logicAlternatives(child);
+    if (!alternatives.length) return combinations;
+    return combinations.flatMap((left) => alternatives.map((right) => [...left, ...right]));
+  }, [[]]);
+};
+
+const pathwayTitle = (descriptions: string[], position: number) => {
+  const text = descriptions.join(' ').toLowerCase();
+  if (/\badult\b/.test(text)) return 'Adult eligibility pathway';
+  if (/\b(child|children|pediatric|paediatric)\b/.test(text)) return 'Pediatric eligibility pathway';
+  return `Eligibility pathway ${position + 1}`;
+};
+
+const eligibilityBranches = computed<EligibilityBranch[]>(() => {
+  const selected = selectedViolation.value;
+  if (!selected || !isRestrictedMedication(selected)) return [];
+  const atomicResults = selected.audit_evidence?.atomic_results || {};
+  const conditions = selected.current_rule_conditions || {};
+  const alternatives = logicAlternatives(selected.current_rule_logic_tree);
+  const branchAtoms = alternatives.length ? alternatives : [Object.keys(conditions)];
+  return branchAtoms.filter((ids) => ids.length).map((ids, index) => {
+    const atoms = ids.map((id) => {
+      const result = atomicResults[id];
+      const status = result?.status === 'satisfied' ? 'Satisfied'
+        : result?.status === 'unsatisfied' ? 'Not satisfied'
+          : result?.status === 'insufficient_evidence' ? 'Needs review' : 'Not evaluated';
+      return { id, description: conditions[id] || result?.normalized_constraint || 'Condition description unavailable', status, result };
+    });
+    const statuses = atoms.map((atom) => atom.status);
+    const status = statuses.includes('Not satisfied') ? 'Not met'
+      : statuses.includes('Needs review') ? 'Needs review'
+        : statuses.every((item) => item === 'Satisfied') ? 'Eligible'
+          : 'Not evaluated';
+    return { id: `branch-${index + 1}`, title: pathwayTitle(atoms.map((atom) => atom.description), index), atoms, status };
+  });
+});
+
+const evidenceSectionTitle = computed(() =>
+  isRestrictedMedication(selectedViolation.value) ? 'Supporting Clinical Evidence' : 'Supporting Evidence',
+);
+
+const metricForViolation = (violation: ViolationItem): Record<string, any> | null => {
+  const atomicResults = violation.audit_evidence?.atomic_results || {};
+  const candidateIds = [
+    ...(violation.audit_evidence?.failed_atomic_ids || []),
+    ...(violation.audit_evidence?.insufficient_atomic_ids || []),
+  ];
+  for (const id of candidateIds) {
+    const metric = atomicResults[id]?.metrics;
+    if (metric?.kind) return metric;
+  }
+  for (const item of Object.values(atomicResults)) if (item.metrics?.kind) return item.metrics;
+  return null;
+};
+
+const decisionMetric = computed<Record<string, any> | null>(() =>
+  selectedViolation.value ? metricForViolation(selectedViolation.value) : null,
+);
+
+const keyFindings = computed(() => {
+  const metric = decisionMetric.value;
+  if (!metric) return [] as { label: string; value: string; emphasis?: boolean }[];
+  if (metric.kind === 'frequency_limit') return [
+    { label: 'Actual quantity', value: String(metric.actual_quantity ?? '—'), emphasis: true },
+    { label: 'Allowed quantity', value: String(metric.allowed_quantity ?? '—') },
+    { label: 'Audit window', value: metric.window_days == null ? '—' : `${metric.window_days} days` },
+  ];
+  if (metric.kind === 'surcharge_limit') return [
+    { label: 'Actual surcharge', value: metric.actual_surcharge == null ? '—' : `¥${metric.actual_surcharge}`, emphasis: true },
+    { label: 'Allowed maximum', value: metric.allowed_maximum == null ? '—' : `¥${metric.allowed_maximum}` },
+    ...(metric.excess_charge > 0 ? [{ label: 'Excess charge', value: `¥${metric.excess_charge}`, emphasis: true }] : []),
+  ];
+  if (metric.kind === 'same_day_relation') return [
+    ...(metric.target_items?.length ? [{ label: 'Charge item A', value: metric.target_items.join(', ') }] : []),
+    ...(metric.related_items?.length ? [{ label: 'Charge item B', value: metric.related_items.join(', ') }] : []),
+    { label: 'Overlapping date', value: metric.overlapping_dates?.join(', ') || '—', emphasis: true },
+  ];
+  return [];
+});
+
+const decisionNarrative = (v: ViolationItem) => {
+  if (isRestrictedMedication(v)) return eligibilitySummary(v);
+  const metric = decisionMetric.value;
+  if (metric?.kind === 'frequency_limit' && metric.actual_quantity != null && metric.allowed_quantity != null && metric.window_days != null) {
+    return `The charge quantity was ${metric.actual_quantity} within ${metric.window_days} days, exceeding the allowed quantity of ${metric.allowed_quantity}.`;
+  }
+  if (metric?.kind === 'surcharge_limit' && metric.actual_surcharge != null && metric.allowed_maximum != null) {
+    return `The recorded surcharge was ¥${metric.actual_surcharge}, above the allowed maximum of ¥${metric.allowed_maximum}.`;
+  }
+  if (metric?.kind === 'same_day_relation' && metric.overlapping_dates?.length) {
+    return `The related charge items were both recorded on ${metric.overlapping_dates.join(', ')}.`;
+  }
+  return shortReason(v);
+};
 </script>
 
 <template>
-  <div class="page-wrap">
-    <div class="page-header-card">
+  <div class="page-wrap" :class="{ 'page-wrap--embedded': embedded }">
+    <div v-if="!embedded" class="page-header-card">
       <div class="title-row">
         <div class="title-left">
           <div class="title-bar"></div>
@@ -579,7 +824,7 @@ const sourceDisplayName = (path: string) => {
               :aria-pressed="selectedViolation?.id === v.id" @click="selectViolation(v)"
             >
               <span class="rule-title">{{ getViolationName(v) }}</span>
-              <span class="list-category">{{ formatRuleType(v.rule?.type) }}</span>
+              <span class="list-meta"><span class="list-category">{{ formatRuleType(v.rule?.type) }}</span><span class="list-status" :class="`list-status--${decisionStatus(v).toLowerCase().replaceAll(' ', '-')}`">{{ decisionStatus(v) }}</span></span>
               <span class="list-reason">{{ shortReason(v) }}</span>
             </button>
             <ElEmpty
@@ -600,54 +845,94 @@ const sourceDisplayName = (path: string) => {
           </div>
           <div v-else-if="!recordVisible" class="evidence-content">
             <div class="finding-header">
-              <h2>{{ getViolationName(selectedViolation) }}</h2>
+              <div>
+                <h2>{{ getViolationName(selectedViolation) }}</h2>
+                <div class="finding-category">{{ formatRuleType(selectedViolation.rule?.type) }}</div>
+              </div>
               <span class="status-label" :class="decisionStatus(selectedViolation) === 'Needs review' ? 'status-review' : decisionStatus(selectedViolation) === 'Violation' ? 'status-violation' : 'status-neutral'">{{ decisionStatus(selectedViolation) }}</span>
             </div>
 
             <section class="decision-section">
-              <h3>Decision</h3>
-              <template v-if="decisionConditions.length">
-                <div v-for="condition in decisionConditions" :key="condition.id" class="decision-item" :class="{ 'decision-item--review': condition.status === 'insufficient_evidence' }">
-                  <div class="decision-heading">{{ conditionHeading(condition) }} <span>· {{ condition.id }}</span></div>
-                  <div class="condition-description">{{ englishText(condition.normalized_constraint) || 'Condition description unavailable' }}</div>
-                  <p class="decision-reason">{{ isUnmatchedDiagnosis(condition) ? 'No matching diagnosis was found in the diagnosis records checked.' : condition.status === 'insufficient_evidence' ? 'Insufficient evidence to determine whether this condition is satisfied.' : englishText(condition.reason) || 'No detailed reason was saved.' }}</p>
-                  <div v-if="condition.searched_paths?.length" class="evidence-muted">Sources checked: {{ [...new Set(condition.searched_paths.map(sourceDisplayName))].join(', ') }}</div>
-                  <ElButton v-if="isUnmatchedDiagnosis(condition) && diagnosisLocation(condition)" link type="primary" @click="viewDiagnosisRecords(condition)">View diagnosis records</ElButton>
-                  <template v-if="!isUnmatchedDiagnosis(condition)">
-                    <div v-for="(entry, index) in (condition.evidence?.length ? condition.evidence : condition.checked_records || [])" :key="index" class="evidence-excerpt">
-                      <span class="evidence-record__source">{{ sourceDisplayName(entry.source_path) }} · {{ condition.evidence?.length ? 'Original evidence' : 'Original record checked' }}</span>
-                      <div class="original-text">{{ entry.text }}</div>
-                      <ElButton v-if="evidenceLocation(entry) !== null" link type="primary" @click="viewEvidenceInRecord(entry)">View in medical record</ElButton>
-                    </div>
-                  </template>
-                </div>
-              </template>
-              <p v-else class="decision-reason">{{ englishText(getViolationReason(selectedViolation)) || 'No detailed reason was saved.' }}</p>
+              <h3>Inspection Decision</h3>
+              <div class="decision-summary" :class="{ 'decision-summary--review': decisionStatus(selectedViolation) === 'Needs review' }">
+                <strong>{{ decisionStatus(selectedViolation) === 'Violation' ? 'Violation detected' : decisionStatus(selectedViolation) }}</strong>
+                <p>{{ decisionNarrative(selectedViolation) }}</p>
+                <ElButton v-if="unmatchedDiagnosisCondition && diagnosisLocation(unmatchedDiagnosisCondition)" link type="primary" @click="viewDiagnosisRecords(unmatchedDiagnosisCondition)">View diagnosis records</ElButton>
+              </div>
             </section>
 
-            <section v-if="selectedViolation.audit_evidence" class="support-section">
-              <h3>Supporting checks</h3>
-              <div v-for="(entry, index) in selectedViolation.audit_evidence.applicability?.evidence || []" :key="`app-${index}`" class="support-row">
-                <span class="support-check">✓ <span>Applicability matched</span></span>
-                <span>{{ evidenceDisplayText(entry.text) }}<span v-if="evidenceDisplayText(entry.text) !== entry.text" class="original-inline"> · Original evidence: {{ entry.text }}</span></span>
-                <ElButton v-if="evidenceLocation(entry) !== null" link type="primary" @click="viewEvidenceInRecord(entry)">View in medical record</ElButton>
+            <section v-if="isRestrictedMedication(selectedViolation) && eligibilityBranches.length" class="eligibility-section">
+              <h3>Eligibility Assessment</h3>
+              <p class="evidence-muted">Each pathway is shown from the compiled rule logic. Conditions that were not executed are marked as Not evaluated.</p>
+              <div v-for="branch in eligibilityBranches" :key="branch.id" class="eligibility-branch">
+                <div class="eligibility-branch__heading">
+                  <strong>{{ branch.title }}</strong>
+                  <span class="branch-status" :class="`branch-status--${branch.status.toLowerCase().replaceAll(' ', '-')}`">{{ branch.status }}</span>
+                </div>
+                <div v-for="atom in branch.atoms" :key="atom.id" class="eligibility-atom">
+                  <span class="atom-status" :class="`atom-status--${atom.status.toLowerCase().replaceAll(' ', '-')}`">{{ atom.status === 'Satisfied' ? '✓' : atom.status === 'Not satisfied' ? '!' : atom.status === 'Needs review' ? '?' : '–' }}</span>
+                  <span class="eligibility-atom__description">{{ englishText(atom.description) || 'Condition description unavailable' }}</span>
+                  <span class="eligibility-atom__id">{{ atom.id }} · {{ atom.status }}</span>
+                </div>
               </div>
-              <div v-for="condition in supportingConditions" :key="condition.id" class="support-row">
-                <span class="support-check" :class="{ 'support-check--muted': condition.status !== 'satisfied' }">{{ condition.status === 'satisfied' ? '✓' : '•' }} <span>{{ englishText(condition.normalized_constraint) || 'Condition' }} · {{ statusText(condition) }}</span></span>
-                <span v-for="(entry, index) in condition.evidence || []" :key="index" class="support-value">{{ evidenceDisplayText(entry.text) }}{{ comparisonText(entry) }} <ElButton v-if="evidenceLocation(entry) !== null" link type="primary" @click="viewEvidenceInRecord(entry)">View in medical record</ElButton></span>
-              </div>
-              <div v-if="!selectedViolation.audit_evidence.applicability?.evidence?.length && !supportingConditions.length" class="evidence-muted">No supporting checks were saved.</div>
             </section>
-            <section v-else class="support-section">
-              <h3>Saved evidence</h3>
-              <p class="evidence-muted">This historical result does not include condition-level evidence.</p>
-              <div v-for="(entry, index) in legacyEvidence" :key="index" class="evidence-excerpt">
-                <span class="evidence-record__source">{{ sourceDisplayName(entry.source_path) }} · Original evidence</span>
+
+            <section v-if="keyFindings.length" class="findings-section">
+              <h3>Key Findings</h3>
+              <div class="finding-metrics">
+                <div v-for="finding in keyFindings" :key="finding.label" class="metric-item">
+                  <span>{{ finding.label }}</span>
+                  <strong :class="{ 'metric-item--alert': finding.emphasis }">{{ finding.value }}</strong>
+                </div>
+              </div>
+            </section>
+
+            <section class="support-section">
+              <h3>{{ evidenceSectionTitle }} <span v-if="groupedEvidence.records.length">— {{ groupedEvidence.records.length }} record{{ groupedEvidence.records.length === 1 ? '' : 's' }}</span></h3>
+              <div v-for="check in unmatchedDiagnosisChecks" :key="check.id" class="diagnosis-not-found">
+                <div>
+                  <strong>Required diagnosis not found</strong>
+                  <p>{{ englishText(check.description) || 'Required diagnosis' }} <span>· {{ check.id }}</span></p>
+                  <small>Not found in the diagnosis records checked. Other diagnosis records are hidden by default.</small>
+                </div>
+                <ElButton v-if="diagnosisLocation(check.condition)" link type="primary" @click="viewDiagnosisRecords(check.condition)">View all diagnoses</ElButton>
+              </div>
+              <div v-for="group in groupedEvidence.records" :key="group.key" class="evidence-table-wrap">
+                <div class="evidence-table-head">
+                  <span>{{ sourceDisplayName(group.entries[0]?.source_path || '') }} · {{ originalEvidenceLabel(group.entries) }}</span>
+                  <ElButton link type="primary" @click="viewEvidenceGroup(group)">View in Medical Record</ElButton>
+                </div>
+                <table class="evidence-table">
+                  <tbody>
+                    <tr v-for="entry in group.entries" :key="`${entry.source_path}-${entry.text}`">
+                      <th>{{ fieldDisplayName(entry.source_path) }}</th>
+                      <td><div v-if="evidenceValueEnglish(entry.text)" class="evidence-value"><strong>{{ evidenceValueEnglish(entry.text) }}</strong><span>Original: {{ entry.text }}</span></div><span v-else>{{ entry.text }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div v-for="(entry, index) in groupedEvidence.ungrouped" :key="`ungrouped-${index}`" class="evidence-excerpt">
+                <span class="evidence-record__source">{{ sourceDisplayName(entry.source_path) }} · {{ originalEvidenceLabel([entry]) }}</span>
                 <div class="original-text">{{ entry.text }}</div>
-                <ElButton v-if="evidenceLocation(entry) !== null" link type="primary" @click="viewEvidenceInRecord(entry)">View in medical record</ElButton>
+                <ElButton v-if="evidenceLocation(entry) !== null" link type="primary" @click="viewEvidenceInRecord(entry)">View in Medical Record</ElButton>
               </div>
-              <p v-if="!legacyEvidence.length" class="evidence-muted">No evidence excerpts were saved.</p>
+              <p v-if="!groupedEvidence.records.length && !groupedEvidence.ungrouped.length" class="evidence-muted">No evidence excerpts were saved for this result.</p>
             </section>
+
+            <details v-if="selectedViolation.audit_evidence" class="logic-details">
+              <summary>Decision Logic</summary>
+              <div v-for="condition in decisionConditions" :key="condition.id" class="logic-row">
+                <strong>{{ conditionHeading(condition) }} <span>· {{ condition.id }}</span></strong>
+                <p>{{ englishText(condition.normalized_constraint) || 'Condition description unavailable' }}</p>
+                <p>{{ isUnmatchedDiagnosis(condition) ? 'No matching diagnosis was found in the diagnosis records checked.' : condition.status === 'insufficient_evidence' ? 'Insufficient evidence to determine whether this condition is satisfied.' : englishText(condition.reason) || 'No detailed reason was saved.' }}</p>
+                <div v-if="condition.searched_paths?.length" class="evidence-muted">Sources checked: {{ [...new Set(condition.searched_paths.map(sourceDisplayName))].join(', ') }}</div>
+                <ElButton v-if="isUnmatchedDiagnosis(condition) && diagnosisLocation(condition)" link type="primary" @click="viewDiagnosisRecords(condition)">View diagnosis records</ElButton>
+              </div>
+              <div v-for="condition in supportingConditions" :key="`support-${condition.id}`" class="logic-row logic-row--muted">
+                <strong>{{ condition.id }} · {{ statusText(condition) }}</strong>
+                <p>{{ englishText(condition.normalized_constraint) || 'Condition description unavailable' }}</p>
+              </div>
+            </details>
             <details class="policy-details"><summary>View full policy rule</summary><p>{{ getRuleDescription(selectedViolation) === 'English translation unavailable' ? selectedViolation.rule?.description : getRuleDescription(selectedViolation) }}</p></details>
           </div>
 
@@ -670,15 +955,31 @@ const sourceDisplayName = (path: string) => {
 .violation-card.active { border-left-color: #409eff; }
 .violation-card:focus-visible { outline: 3px solid #409eff; outline-offset: 2px; }
 .list-category { margin-top: 5px; color: #667b95; font-size: 12px; }
+.list-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
+.list-meta .list-category { margin-top: 0; }
+.list-status { flex: none; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #eef4f7; color: #52677f; }
+.list-status--violation { background: #fef0f0; color: #b83232; }.list-status--needs-review { background: #fdf4df; color: #976400; }.list-status--compliant { background: #ecf9f0; color: #237a49; }
 .list-reason { margin-top: 8px; color: #465468; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 .finding-header { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .finding-header h2 { margin: 0; flex: 1; min-width: 0; font-size: 19px; line-height: 1.35; color: #263445; overflow-wrap: anywhere; }
+.finding-category { margin-top: 4px; color: #71839a; font-size: 13px; }
 .status-label { padding: 3px 9px; border-radius: 4px; font-weight: 600; font-size: 12px; }
 .status-violation { background: #fef0f0; color: #b83232; }
 .status-review { background: #fdf4df; color: #976400; }
 .status-neutral { background: #eef4f7; color: #465c6b; }
 .decision-section, .support-section { margin-top: 18px; }
-.decision-section h3, .support-section h3 { margin: 0 0 9px; font-size: 14px; color: #344457; }
+.decision-section h3, .support-section h3, .findings-section h3 { margin: 0 0 9px; font-size: 14px; color: #344457; }
+.decision-summary { border-left: 3px solid #d94d4d; padding: 10px 13px; background: #fffafa; color: #354458; line-height: 1.5; }
+.decision-summary strong { color: #a62d2d; }.decision-summary p { margin: 3px 0 0; }
+.decision-summary--review { border-left-color: #d6a13c; background: #fffbf0; }.decision-summary--review strong { color: #89600c; }
+.eligibility-section { margin-top: 18px; }.eligibility-section h3 { margin: 0 0 5px; font-size: 14px; color: #344457; }
+.eligibility-branch { margin-top: 9px; border: 1px solid #e3eaf2; border-radius: 7px; overflow: hidden; background: #fff; }
+.eligibility-branch__heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 11px; background: #f6f9fd; color: #40556d; font-size: 13px; }
+.branch-status { padding: 2px 7px; border-radius: 3px; background: #eef4f7; color: #52677f; font-size: 11px; font-weight: 600; }.branch-status--eligible { background: #ecf9f0; color: #237a49; }.branch-status--not-met { background: #fef0f0; color: #b83232; }.branch-status--needs-review { background: #fdf4df; color: #976400; }
+.eligibility-atom { display: flex; gap: 8px; align-items: flex-start; padding: 8px 11px; border-top: 1px solid #edf1f5; color: #354458; font-size: 13px; line-height: 1.45; }.atom-status { width: 16px; flex: none; color: #71839a; font-weight: 700; text-align: center; }.atom-status--satisfied { color: #258452; }.atom-status--not-satisfied { color: #c13d3d; }.atom-status--needs-review { color: #a77212; }.eligibility-atom__description { flex: 1; min-width: 0; overflow-wrap: anywhere; }.eligibility-atom__id { flex: none; color: #71839a; font-size: 11px; white-space: nowrap; }
+.findings-section { margin-top: 18px; }.finding-metrics { display: flex; flex-wrap: wrap; border: 1px solid #e8edf3; border-radius: 7px; overflow: hidden; }
+.metric-item { padding: 9px 14px; min-width: 135px; border-right: 1px solid #e8edf3; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #71839a; }
+.metric-item strong { color: #344457; font-size: 15px; }.metric-item strong.metric-item--alert { color: #c13d3d; }
 .decision-item { padding: 11px 14px; margin: 8px 0; border-left: 3px solid #e36868; background: #fff8f7; overflow-wrap: anywhere; }
 .decision-item--review { border-left-color: #d6a13c; background: #fffbf0; }
 .decision-item--review .decision-heading { color: #89600c; }
@@ -689,11 +990,18 @@ const sourceDisplayName = (path: string) => {
 .support-check { color: #258452; }.support-check span { color: #354458; }.support-check--muted { color: #738195; }
 .support-value { overflow-wrap: anywhere; }
 .original-inline { color: #657487; }
+.evidence-table-wrap { margin-top: 9px; border: 1px solid #e3eaf2; border-radius: 7px; overflow: hidden; background: #fff; }
+.diagnosis-not-found { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 9px; padding: 10px 12px; border: 1px solid #f0dfbc; border-left: 3px solid #d6a13c; border-radius: 6px; background: #fffcf5; color: #49596b; }.diagnosis-not-found strong { color: #8b620f; font-size: 13px; }.diagnosis-not-found p { margin: 3px 0; line-height: 1.4; }.diagnosis-not-found p span { color: #71839a; font-size: 12px; }.diagnosis-not-found small { color: #71839a; line-height: 1.4; }
+.evidence-table-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 11px; background: #f6f9fd; color: #58708e; font-size: 12px; font-weight: 600; }
+.evidence-table { width: 100%; border-collapse: collapse; font-size: 13px; }.evidence-table th, .evidence-table td { padding: 7px 11px; text-align: left; border-top: 1px solid #edf1f5; vertical-align: top; overflow-wrap: anywhere; }.evidence-table th { width: 145px; color: #667b95; font-weight: 500; background: #fbfcfe; }.evidence-table td { color: #354458; }
+.evidence-value { display: flex; flex-direction: column; gap: 2px; }.evidence-value strong { color: #354458; font-weight: 500; }.evidence-value span { color: #7a8ba1; font-size: 12px; }
+.logic-details { margin-top: 18px; padding: 11px 13px; border-radius: 7px; background: #f7f9fc; color: #354458; }.logic-details summary { cursor: pointer; color: #4c6178; font-weight: 600; }.logic-row { padding: 10px 0; border-top: 1px solid #e4eaf1; }.logic-row:first-of-type { margin-top: 9px; }.logic-row strong { color: #3e536a; }.logic-row strong span { color: #71839a; font-weight: 500; }.logic-row p { margin: 4px 0; line-height: 1.45; }.logic-row--muted { color: #71839a; }
 .evidence-excerpt { margin-top: 8px; color: #354458; }.original-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .policy-details { border-top: 1px solid #e9edf2; margin-top: 18px; padding-top: 14px; color: #354458; overflow-wrap: anywhere; }
 .policy-details summary { color: #1675d1; cursor: pointer; }
 .policy-details p { line-height: 1.5; }
 @media (max-width: 800px) { .grid-layout { grid-template-columns: minmax(0, 1fr) !important; height: auto !important; } .list-content { max-height: 320px; } }
+@media (max-width: 800px) { .diagnosis-not-found { align-items: flex-start; flex-direction: column; gap: 5px; } }
 
 .evidence-content {
   flex: 1;
@@ -769,6 +1077,8 @@ const sourceDisplayName = (path: string) => {
     -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Microsoft YaHei',
     sans-serif;
 }
+.page-wrap--embedded { min-height: 0; padding: 0; background: transparent; gap: 0; }
+.page-wrap--embedded .page-body { min-height: 620px; }
 .page-header-card {
   background: #fff;
   border-radius: 8px;

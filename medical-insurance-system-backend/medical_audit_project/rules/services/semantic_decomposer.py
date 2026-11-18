@@ -21,11 +21,16 @@ Each atomic constraint must contain:
 The logic tree must use only nested and/or/not objects and atomic IDs. The tree represents the
 conditions under which the rule is compliant. Preserve branches, parentheses, and negation.
 AND and OR values must be non-empty arrays. NOT must contain exactly one operand.
+Independent compliance limits must all hold and therefore use AND. For example, separate
+maximum charges for different methods are parallel limits, not alternative OR branches.
 Split independently testable facts into separate atoms.
 Never combine an age requirement with a diagnosis in one atom. Never combine a diagnosis,
 disease stage, and prior-treatment status in one atom. An inclusive/exclusive age range may
 remain one atom, but clinical status and treatment-history requirements must be separate atoms.
 Represent negation in the logic tree; atomic constraints should describe positive testable facts whenever possible.
+For frequency or quantity limits, keep the window and maximum in one atomic constraint because they
+are parameters of one statistical check. The atom must use compliance semantics (for example,
+"must not exceed one"), not a violation statement such as "exceeds one".
 """
 
 
@@ -35,6 +40,8 @@ SUPPORTED_FALLBACK_OBJECTS = (
     ('intravenous injection', '静脉注射'),
     ('arterial pressure injection', '动脉加压注射'),
     ('entecavir oral solution', '恩替卡韦口服溶液'),
+    ('glycated hemoglobin assay', 'glycated hemoglobin test', '糖化血红蛋白测定'),
+    ('emergency monitoring fee', '急诊监护费'),
 )
 
 
@@ -254,12 +261,58 @@ def expand_supported_compound_atoms(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def fallback_decomposition(irr: dict[str, str]) -> dict[str, Any]:
-    """Deterministic development fallback for the four existing compilation demo rules."""
+    """Deterministic fallback for supported, schema-grounded demo rule families."""
     condition = irr.get('constraint_condition', '')
     source = condition
     lowered = f"{irr.get('constraint_object', '')} {condition}".lower()
 
-    if '艾普拉唑' in lowered or 'ilaprazole' in lowered:
+    category = irr.get('rule_category', '').lower()
+    if '超频次' in category or 'excessive frequency' in category:
+        window = re.search(r'(\d+(?:\.\d+)?)\s*(?:天|days?)', condition, re.I)
+        maximum = re.search(
+            r'(?:最多(?:收费)?|不超过|限制次数(?:为)?|at most|no more than)\D*(\d+(?:\.\d+)?)',
+            condition,
+            re.I,
+        )
+        window_text = f'{float(window.group(1)):g}' if window else 'the specified'
+        maximum_text = f'{float(maximum.group(1)):g}' if maximum else 'the specified maximum'
+        atoms = [{
+            'id': 'A1',
+            'normalized_constraint': (
+                f'The total charged quantity for the audited service within any {window_text}-day '
+                f'period must not exceed {maximum_text}.'
+            ),
+            'source_span': source,
+        }]
+        logic = 'A1'
+    elif '超标准' in category or 'over-standard' in category:
+        limits = re.findall(r'([^，,；;]+?)加收\s*(\d+(?:\.\d+)?)\s*元', condition)
+        if limits:
+            atoms = [
+                {
+                    'id': f'A{index}',
+                    'normalized_constraint': (
+                        f'The method-specific surcharge in policy clause {index} must not exceed '
+                        f'{float(amount):g} yuan.'
+                    ),
+                    'source_span': source,
+                }
+                for index, (_method, amount) in enumerate(limits, start=1)
+            ]
+            logic = atoms[0]['id'] if len(atoms) == 1 else {'and': [item['id'] for item in atoms]}
+        else:
+            atoms = [{'id': 'A1', 'normalized_constraint': 'The applicable surcharge must satisfy its policy limit.', 'source_span': source}]
+            logic = 'A1'
+    elif ('重复收费' in category or 'duplicate charge' in category) and any(
+        marker in lowered for marker in ('单日', '同日', '同一自然日', 'same day', 'calendar day')
+    ):
+        atoms = [{
+            'id': 'A1',
+            'normalized_constraint': 'The audited charge item and the prohibited related item are charged on the same day.',
+            'source_span': source,
+        }]
+        logic = {'not': ['A1']}
+    elif '艾普拉唑' in lowered or 'ilaprazole' in lowered:
         atoms = [
             {'id': 'A1', 'normalized_constraint': 'The patient has a diagnosis of duodenal ulcer.', 'source_span': source},
             {'id': 'A2', 'normalized_constraint': 'The patient has a diagnosis of reflux esophagitis.', 'source_span': source},

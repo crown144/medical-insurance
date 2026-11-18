@@ -193,6 +193,7 @@ def run_audit_task(task_id):
         task.results.all().delete()
         
         all_rules_for_task = list(task.rules.all())
+        replay_scope = task.replay_rule_ids_by_case or {}
         processed_count = 0
         total_violation_count = 0
         mdc_org_cd = (task.mdc_org_cd or getattr(settings, 'SOURCE_MDC_ORG_CD', '') or '').strip()
@@ -206,6 +207,18 @@ def run_audit_task(task_id):
                     logger.warning(f"获取住院号 {hos_id} 的病历JSON失败或为空，跳过处理。")
                     continue
 
+                # Historical replay may deliberately scope a case to only the
+                # rule(s) referenced by its imported inspection finding.  An
+                # ordinary task has no scope and keeps its original behavior.
+                scoped_rule_ids = replay_scope.get(str(hos_id))
+                case_rules = (
+                    [rule for rule in all_rules_for_task if rule.id in set(scoped_rule_ids)]
+                    if scoped_rule_ids is not None else all_rules_for_task
+                )
+                if not case_rules:
+                    logger.info("No replay-scoped rules for case %s; skipping.", hos_id)
+                    continue
+
                 # --- 【修正后的逻辑结构】 ---
 
                 # --- 模块一：独立判断和执行"超限定用药" ---
@@ -216,11 +229,10 @@ def run_audit_task(task_id):
                     
                     logger.info(f"为 {hos_id} 开始执行'超限定用药'审核 (V2: Indication Check)...")
                     # 【修正】传入 task.rules.all() 作为 target_rules
-                    all_rules_for_task = list(task.rules.all())
                     # 增加日志确认
-                    logger.info(f"Task {task.id} passing {len(all_rules_for_task)} rules to engine.")
+                    logger.info(f"Task {task.id} passing {len(case_rules)} replay-scoped rules to engine.")
 
-                    drug_audit_results = check_indication_rule(patient_json, target_rules=all_rules_for_task)
+                    drug_audit_results = check_indication_rule(patient_json, target_rules=case_rules)
                     
                     # 保存"超限定用药"的结果
                     for res in drug_audit_results:
@@ -277,8 +289,7 @@ def run_audit_task(task_id):
                     logger.info(f"为 {hos_id} 开始执行'超标准收费'审核 (V2: DB Driven)...")
                     # 使用通用的 execute_db_rules
                     # 【修正】传入 task.rules.all() 作为 target_rules
-                    all_rules_for_task = list(task.rules.all())
-                    charge_audit_results = execute_db_rules(patient_json, rule_type='超标准收费', target_rules=all_rules_for_task)
+                    charge_audit_results = execute_db_rules(patient_json, rule_type='超标准收费', target_rules=case_rules)
                     
                     # 保存“超标准收费”的结果
                     for res in charge_audit_results:
@@ -332,8 +343,7 @@ def run_audit_task(task_id):
                     
                     # [V2] 使用新版逻辑引擎 (L1/L2)
                     # 【修正】传入 task.rules.all() 作为 target_rules
-                    all_rules_for_task = list(task.rules.all())
-                    duplicate_results = execute_db_rules(patient_json, rule_type='重复收费', target_rules=all_rules_for_task)
+                    duplicate_results = execute_db_rules(patient_json, rule_type='重复收费', target_rules=case_rules)
 
                     # 保存"重复收费"的结果
                     for res in duplicate_results:
@@ -379,6 +389,72 @@ def run_audit_task(task_id):
                             except Exception as db_error:
                                 logger.error(f"保存'重复收费'违规结果时出错: {db_error}", exc_info=True)
                 
+                # --- 模块四：独立判断和执行“超频次收费” ---
+                # 频次规则与超标准/重复收费规则共用 DB 驱动的编译执行器；
+                # 这里只负责把已经判定为违规的执行结果持久化为任务结果。
+                if '超频次收费' in task.selected_schemas:
+                    from engine.over_standard_v2 import execute_db_rules
+                    logger.info(f"为 {hos_id} 开始执行'超频次收费'审核 (V2: DB Driven)...")
+                    frequency_results = execute_db_rules(
+                        patient_json,
+                        rule_type='超频次收费',
+                        target_rules=case_rules,
+                    )
+
+                    for res in frequency_results:
+                        # needs_review 是待人工复核，不应被写成确定违规结果。
+                        is_violation = (
+                            res.get('review_status') != 'needs_review'
+                            and (not res.get('passed', True) or res.get('violation', False))
+                        )
+                        if not is_violation:
+                            continue
+
+                        try:
+                            rule_info = res.get('rule', {})
+                            rule_id = res.get('ruleId') or rule_info.get('rule_id') or 'UNKNOWN_RULE'
+                            rule_obj, _ = Rule.objects.get_or_create(
+                                rule_id=rule_id,
+                                defaults={
+                                    'drug_name': rule_info.get('drug_name', '超频次收费项目'),
+                                    'description': rule_info.get('description', ''),
+                                    'type': rule_info.get('type', '超频次收费'),
+                                },
+                            )
+                            with transaction.atomic():
+                                discharge_date_str = (
+                                    patient_json.get('出院记录', {}).get('出院日期')
+                                    or patient_json.get('基本信息', {}).get('出院日期')
+                                )
+                                cleaned_discharge_date = (
+                                    discharge_date_str
+                                    if discharge_date_str
+                                    and discharge_date_str not in ['xxx', '文本中未提及该内容']
+                                    else None
+                                )
+                                db_result = Result.objects.create(
+                                    task=task,
+                                    rule=rule_obj,
+                                    hospitalization_id=hos_id,
+                                    reason=str(res.get('reason', res.get('problem', 'N/A'))),
+                                    violation_item=json.dumps(
+                                        res.get('item', {}), ensure_ascii=False, default=str
+                                    ),
+                                    discharge_date=cleaned_discharge_date,
+                                )
+                                for hl in res.get('highlights', []):
+                                    Highlight.objects.create(
+                                        result=db_result,
+                                        field_path=hl.get('field_path', 'N/A'),
+                                        highlighted_text=str(hl.get('highlighted_text', '')),
+                                    )
+                            total_violation_count += 1
+                        except Exception as db_error:
+                            logger.error(
+                                f"保存'超频次收费'违规结果时出错: {db_error}",
+                                exc_info=True,
+                            )
+
                 processed_count += 1
 
             except Exception as e:

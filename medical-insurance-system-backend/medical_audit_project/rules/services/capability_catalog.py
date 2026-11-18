@@ -133,6 +133,11 @@ CAPABILITY_CATALOG: dict[str, dict[str, Any]] = {
                 'type': 'string',
                 'enum': ['exists', 'same_time_with_applicability'],
             },
+            'match_strategy': {
+                'type': 'string',
+                'enum': ['contains', 'normalized_exact', 'base_with_qualifiers'],
+            },
+            'item_codes': {'type': 'array', 'items': {'type': 'string'}},
         },
         'required_parameters': ['operator', 'match_values'],
         'supported_examples': [
@@ -144,6 +149,95 @@ CAPABILITY_CATALOG: dict[str, dict[str, Any]] = {
             'source_path': '收费报告',
             'field_path': '收费项目名称',
             'time_field': '收费日期',
+        },
+    },
+    'charge_same_day_relation': {
+        'capability_id': 'charge_same_day_relation',
+        'description': 'Check whether two charge items occur on the same calendar day.',
+        'roles': ['constraint'],
+        'data_source': 'Charge Records',
+        'field': 'Charge Item and Date',
+        'field_key': 'charge_item_date_relation',
+        'function': 'charge_same_day',
+        'allowed_evidence_paths': [
+            '收费报告.收费项目名称', '收费报告.收费项目代码',
+            '收费报告.收费日期', '收费报告.项目数量',
+            '收费报告.项目费用',
+        ],
+        'parameter_schema': {
+            'target_match_values': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+            'related_match_values': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+            'target_item_codes': {'type': 'array', 'items': {'type': 'string'}},
+            'related_item_codes': {'type': 'array', 'items': {'type': 'string'}},
+        },
+        'required_parameters': ['target_match_values', 'related_match_values'],
+        'supported_examples': ['Emergency monitoring and consultation fees occur on the same day.'],
+        'runtime': {
+            'mode': 'charge_same_day_relation', 'source_path': '收费报告',
+            'field_path': '收费项目名称',
+            'date_field': '收费日期', 'quantity_field': '项目数量',
+            'amount_field': '项目费用', 'match_strategy': 'base_with_qualifiers',
+        },
+    },
+    'charge_frequency_limit': {
+        'capability_id': 'charge_frequency_limit',
+        'description': 'Check that the quantity of a charge item stays within a rolling-day limit.',
+        'roles': ['constraint'],
+        'data_source': 'Charge Records',
+        'field': 'Charge Item, Date, and Quantity',
+        'field_key': 'charge_frequency_window',
+        'function': 'charge_frequency_limit',
+        'allowed_evidence_paths': [
+            '收费报告.收费项目名称', '收费报告.收费项目代码',
+            '收费报告.收费日期', '收费报告.项目数量',
+        ],
+        'parameter_schema': {
+            'match_values': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+            'window_days': {'type': 'number'}, 'max_quantity': {'type': 'number'},
+            'item_codes': {'type': 'array', 'items': {'type': 'string'}},
+        },
+        'required_parameters': ['match_values', 'window_days', 'max_quantity'],
+        'supported_examples': ['A test may be paid at most once in any 7-day period.'],
+        'runtime': {
+            'mode': 'charge_frequency_limit', 'source_path': '收费报告',
+            'field_path': '收费项目名称', 'date_field': '收费日期',
+            'quantity_field': '项目数量',
+            'amount_field': '项目费用', 'match_strategy': 'normalized_exact',
+        },
+    },
+    'charge_surcharge_limit': {
+        'capability_id': 'charge_surcharge_limit',
+        'description': 'Check the amount of a separately billed method surcharge item.',
+        'roles': ['constraint'],
+        'data_source': 'Charge Records',
+        'field': 'Surcharge Item and Amount',
+        'field_key': 'charge_surcharge_amount',
+        'function': 'charge_surcharge_limit',
+        # Each binding is a compliance predicate (the matching surcharge stays
+        # within its own limit). Parallel predicates therefore all have to
+        # hold; OR would let one compliant/absent method hide another method's
+        # excessive charge.
+        'parallel_compliance_logic': 'and',
+        'allowed_evidence_paths': [
+            '收费报告.收费项目名称', '收费报告.收费项目代码',
+            '收费报告.项目单价', '收费报告.项目数量',
+            '收费报告.项目费用', '收费报告.收费日期',
+        ],
+        'parameter_schema': {
+            'base_match_values': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+            'method_match_values': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+            'item_codes': {'type': 'array', 'items': {'type': 'string'}},
+            'operator': {'type': 'string', 'enum': COMPARISON_OPERATORS},
+            'threshold': {'type': 'number'},
+        },
+        'required_parameters': ['base_match_values', 'method_match_values', 'operator', 'threshold'],
+        'supported_examples': ['A chromatography-method surcharge may not exceed 15 yuan.'],
+        'runtime': {
+            'mode': 'charge_surcharge_limit', 'source_path': '收费报告',
+            'field_path': '收费项目名称',
+            'unit_price_field': '项目单价', 'quantity_field': '项目数量',
+            'amount_field': '项目费用', 'date_field': '收费日期',
+            'match_strategy': 'base_and_method',
         },
     },
     'numeric_comparison': {

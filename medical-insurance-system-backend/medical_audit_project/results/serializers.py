@@ -27,6 +27,7 @@ class ResultSerializer(serializers.ModelSerializer):
     # 我们之前在 models.py 里定义了 related_name='highlights'
     highlights = HighlightSerializer(many=True, read_only=True)
     current_rule_conditions = serializers.SerializerMethodField()
+    current_rule_logic_tree = serializers.SerializerMethodField()
     audit_evidence = serializers.SerializerMethodField()
 
     def get_audit_evidence(self, obj):
@@ -53,6 +54,22 @@ class ResultSerializer(serializers.ModelSerializer):
             and item.get('normalized_constraint')
         }
 
+    def get_current_rule_logic_tree(self, obj):
+        """Expose the persisted compiled logic for result explanation only.
+
+        This is the same plan that was used by the executor; it is not
+        reinterpreted or regenerated for the result-detail page.
+        """
+        code = getattr(obj.rule, 'rule_code', '') if obj.rule_id else ''
+        if not code:
+            return None
+        try:
+            plan = compiled_plan_from_code(code)
+        except (ValueError, SyntaxError, TypeError):
+            return None
+        logic = plan.get('logic')
+        return logic if isinstance(logic, (dict, str)) else None
+
     class Meta:
         model = Result
         # 在 fields 列表里加入 'highlights'
@@ -67,5 +84,6 @@ class ResultSerializer(serializers.ModelSerializer):
             'rule', 
             'highlights',
             'current_rule_conditions',
+            'current_rule_logic_tree',
             'audit_evidence',
         ]

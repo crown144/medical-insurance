@@ -163,20 +163,24 @@ def select_candidate_capabilities(
     )):
         selected.add('charge_record_filtering')
     if any(token in text for token in (
+        'same day', 'on the same day', '同日', '单日不得',
+    )):
+        selected.add('charge_same_day_relation')
+    if any(token in text for token in (
         'history', 'documented', 'compensated', 'naive',
         '病史', '代偿', '初治',
     )):
         selected.add('clinical_text_semantic_assessment')
     if any(token in text for token in (
         'amount', 'quantity', 'total', 'average', 'maximum', 'minimum',
-        '金额', '数量', '总计', '平均',
+        'surcharge', '金额', '数量', '总计', '平均', '加收',
     )):
-        selected.update({'numeric_comparison', 'statistical_calculation'})
+        selected.update({'numeric_comparison', 'statistical_calculation', 'charge_surcharge_limit'})
     if any(token in text for token in (
         'interval', 'gap', 'span', 'days apart', 'frequency',
-        '间隔', '跨度', '相隔', '频次',
+        'period', '间隔', '跨度', '相隔', '频次', '周期',
     )):
-        selected.add('temporal_interval_calculation')
+        selected.update({'temporal_interval_calculation', 'charge_frequency_limit'})
 
     # A small catalog makes a conservative fallback candidate set affordable,
     # while still excluding applicability-only capabilities from constraints.

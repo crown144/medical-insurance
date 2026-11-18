@@ -13,7 +13,7 @@ from tasks.serializers import TaskSerializer
 from tasks.tasks import run_audit_task
 from rules.models import Rule
 
-from .models import FeiJianImportBatch, FeiJianRawRecord
+from .models import FeiJianImportBatch, FeiJianManualReviewRequest, FeiJianRawRecord
 from .serializers import (
     BuildAuditTaskSerializer,
     ColumnMappingSerializer,
@@ -24,6 +24,7 @@ from .serializers import (
 )
 from .services.alignment import align_batch_results
 from .services.importer import FeiJianImporter
+from .services.replay_readiness import READY, assess_replay_readiness, readiness_summary
 
 DEMO_RULE_IDS = [
     'R-0001',
@@ -58,6 +59,45 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = FeiJianImportBatchSerializer
     pagination_class = StandardPagination
 
+    @action(detail=True, methods=['get'], url_path='replay-readiness')
+    def replay_readiness(self, request, pk=None):
+        """Report which imported findings can be replayed in the demo."""
+        batch = self.get_object()
+        records = list(batch.records.exclude(hospitalization_no='').order_by('row_index', 'id'))
+        checks = assess_replay_readiness(records, Rule.objects.filter(status=True))
+        return Response({
+            'batch_id': batch.id,
+            'summary': readiness_summary(checks),
+            'items': [check.as_dict() for check in checks],
+        })
+
+    @action(detail=True, methods=['post'], url_path='review-requests')
+    def create_review_request(self, request, pk=None):
+        """Create a human-review request without changing replay/audit results."""
+        batch = self.get_object()
+        raw_record_id = request.data.get('raw_record_id')
+        note = str(request.data.get('note') or '').strip()
+        if not raw_record_id:
+            return Response({'error': 'raw_record_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            raw_record = batch.records.get(id=raw_record_id)
+        except FeiJianRawRecord.DoesNotExist:
+            return Response({'error': 'The selected historical record does not belong to this batch.'}, status=status.HTTP_400_BAD_REQUEST)
+        review = FeiJianManualReviewRequest.objects.create(
+            import_batch=batch,
+            raw_record=raw_record,
+            hospitalization_no=raw_record.hospitalization_no,
+            audit_task_id=str(request.data.get('audit_task_id') or ''),
+            comparison_status=str(request.data.get('comparison_status') or ''),
+            note=note,
+        )
+        return Response({
+            'id': review.id,
+            'status': review.status,
+            'statusLabel': review.get_status_display(),
+            'createdAt': review.created_at,
+        }, status=status.HTTP_201_CREATED)
+
     @action(detail=True, methods=['post'], url_path='build-audit-task')
     def build_audit_task(self, request, pk=None):
         """基于当前飞检导入批次识别出的住院号创建自动审查任务。"""
@@ -66,10 +106,14 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        records = batch.records.exclude(hospitalization_no='').order_by('row_index')
+        records = list(batch.records.exclude(hospitalization_no='').order_by('row_index', 'id'))
+        readiness = assess_replay_readiness(records, Rule.objects.filter(status=True))
+        readiness_by_record = {item.record_id: item for item in readiness}
+        ready_records = [record for record in records if readiness_by_record[record.id].status == READY]
         hospitalization_ids = []
         seen = set()
-        for hos_id in records.values_list('hospitalization_no', flat=True):
+        for record in ready_records:
+            hos_id = record.hospitalization_no
             hos_id = str(hos_id).strip()
             if hos_id and hos_id not in seen:
                 seen.add(hos_id)
@@ -77,7 +121,10 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
 
         if not hospitalization_ids:
             return Response(
-                {'error': '当前导入批次没有可用于审查的住院号'},
+                {
+                    'error': 'No historical findings are ready to execute. Check unavailable cases and rules.',
+                    'readiness': {'summary': readiness_summary(readiness), 'items': [item.as_dict() for item in readiness]},
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -85,6 +132,7 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
             '超限定用药',
             '重复收费',
             '超标准收费',
+            '超频次收费',
         ]
         rule_ids = serializer.validated_data.get('rule_ids') or []
         if rule_ids:
@@ -111,12 +159,12 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
         else:
-            # Automatically include every enabled rule in the selected schemes.
+            # Use only executable rules relevant to a ready historical finding.
+            ready_rule_ids = {
+                rule_id for item in readiness if item.status == READY for rule_id in item.rule_ids
+            }
             selected_rules = list(
-                Rule.objects.filter(
-                    status=True,
-                    type__in=selected_schemas,
-                ).order_by('id')
+                Rule.objects.filter(id__in=ready_rule_ids, status=True, type__in=selected_schemas).order_by('id')
             )
 
         if not selected_rules:
@@ -124,18 +172,32 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
                 {'error': 'No enabled rules are available for the selected audit schemes.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        selected_rule_ids = {rule.id for rule in selected_rules}
+        replay_rule_ids_by_case = {}
+        for record in ready_records:
+            scoped_ids = [
+                rule_id for rule_id in readiness_by_record[record.id].rule_ids
+                if rule_id in selected_rule_ids
+            ]
+            if scoped_ids:
+                replay_rule_ids_by_case.setdefault(record.hospitalization_no, set()).update(scoped_ids)
+        replay_rule_ids_by_case = {
+            hospitalization_id: sorted(rule_ids)
+            for hospitalization_id, rule_ids in replay_rule_ids_by_case.items()
+        }
         execute = serializer.validated_data.get('execute', True)
         mdc_org_cd = (
             str(serializer.validated_data.get('mdc_org_cd') or getattr(settings, 'SOURCE_MDC_ORG_CD', '')).strip()
         )
         task_name = serializer.validated_data.get('name') or (
-            f'飞检自动审查-{batch.file_name}-批次{batch.id}'
+            f'Historical inspection replay · {batch.file_name} · batch {batch.id}'
         )
 
         with transaction.atomic():
             task = Task.objects.create(
                 name=task_name[:255],
                 hospitalization_ids=hospitalization_ids,
+                replay_rule_ids_by_case=replay_rule_ids_by_case,
                 mdc_org_cd=mdc_org_cd,
                 selected_schemas=selected_schemas,
                 summary=(
@@ -163,6 +225,7 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
                 'batch': FeiJianImportBatchSerializer(batch).data,
                 'hospitalization_count': len(hospitalization_ids),
                 'queued': queued,
+                'readiness': {'summary': readiness_summary(readiness), 'items': [item.as_dict() for item in readiness]},
             },
             status=status.HTTP_201_CREATED,
         )
@@ -316,7 +379,25 @@ class ExampleFileDownloadView(APIView):
     """下载飞检导入示例文件。"""
 
     def get(self, request):
-        file_path = Path(settings.BASE_DIR).parent.parent / 'inspection_result.xlsx'
+        examples = {
+            '1': (
+                'Historical Audit Results 1.xlsx',
+                Path(settings.MEDIA_ROOT) / 'feijian_imports' / '2026' / '11'
+                / 'Historical_Audit_Results_1.xlsx',
+            ),
+            '2': (
+                'Historical Audit Results 2.xlsx',
+                Path(settings.MEDIA_ROOT) / 'feijian_imports' / '2026' / '11'
+                / 'historical_inspection_mixed_outcomes.xlsx',
+            ),
+        }
+        example = examples.get(str(request.query_params.get('example', '1')))
+        if example is None:
+            return Response(
+                {'error': 'Unknown historical inspection example.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        download_name, file_path = example
         if not file_path.exists():
             return Response(
                 {'error': '示例文件不存在'},
@@ -326,7 +407,7 @@ class ExampleFileDownloadView(APIView):
         response = FileResponse(
             open(file_path, 'rb'),
             as_attachment=True,
-            filename='inspection_result.xlsx',
+            filename=download_name,
         )
         response['Content-Type'] = (
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

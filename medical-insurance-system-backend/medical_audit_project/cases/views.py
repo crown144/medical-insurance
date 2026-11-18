@@ -1,6 +1,7 @@
 # cases/views.py
 import json
 import os
+import uuid
 from pathlib import Path
 
 from django.conf import settings
@@ -62,15 +63,51 @@ class CaseListView(APIView):
                         "hospitalization_id": hospitalization_id,
                         "patient_name": patient_name,
                     })
+            for case in Case.objects.filter(hospitalization_id__startswith='UPLOAD-').order_by('-last_updated'):
+                items.append({
+                    'hospitalization_id': case.hospitalization_id,
+                    'patient_name': extract_patient_name(case.json_content),
+                })
             return Response(items)
 
+        # Include available demo files even when the server is running in
+        # non-demo mode, while preserving the existing database case list.
+        mock_dir = Path(settings.BASE_DIR) / 'mock_patient_data'
+        if mock_dir.exists():
+            for json_file in sorted(mock_dir.glob('*.json')):
+                try:
+                    patient_name = extract_patient_name(json.loads(json_file.read_text(encoding='utf-8')))
+                except (OSError, ValueError):
+                    patient_name = ''
+                items.append({'hospitalization_id': json_file.stem, 'patient_name': patient_name})
+        existing_ids = {item['hospitalization_id'] for item in items}
         for case in Case.objects.all().order_by('hospitalization_id'):
+            if case.hospitalization_id in existing_ids:
+                continue
             items.append({
                 "hospitalization_id": case.hospitalization_id,
                 "patient_name": extract_patient_name(case.json_content),
             })
 
         return Response(items)
+
+class CaseUploadView(APIView):
+    def post(self, request):
+        upload = request.FILES.get('file')
+        if not upload or not upload.name.lower().endswith('.json'):
+            return Response({'error': 'Select a JSON medical record.'}, status=status.HTTP_400_BAD_REQUEST)
+        if upload.size > 10 * 1024 * 1024:
+            return Response({'error': 'The file must be 10 MB or smaller.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            content = json.loads(upload.read().decode('utf-8-sig'))
+        except (UnicodeDecodeError, ValueError):
+            return Response({'error': 'The file must contain valid UTF-8 JSON.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(content, dict) or not content:
+            return Response({'error': 'The medical record must be a non-empty JSON object.'}, status=status.HTTP_400_BAD_REQUEST)
+        case_id = f'UPLOAD-{uuid.uuid4().hex}'
+        Case.objects.create(hospitalization_id=case_id, json_content=content)
+        return Response({'hospitalization_id': case_id, 'patient_name': extract_patient_name(content)}, status=status.HTTP_201_CREATED)
+
 
 class PatientCaseView(APIView):
     def get(self, request, *args, **kwargs):

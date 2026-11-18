@@ -41,10 +41,10 @@ export async function uploadFeiJianFileApi(
 }
 
 /** 下载飞检导入示例文件 */
-export async function downloadFeiJianExampleApi(): Promise<Blob> {
+export async function downloadFeiJianExampleApi(example = '1'): Promise<Blob> {
   const response = await baseRequestClient.get<any>(
     '/feijian/examples/inspection-result/download/',
-    { responseType: 'blob' },
+    { params: { example }, responseType: 'blob' },
   );
   return response.data;
 }
@@ -126,6 +126,13 @@ export async function buildFeiJianAuditTaskApi(
   const response = await baseRequestClient.post<any>(
     `/feijian/import-batches/${batchId}/build-audit-task/`,
     data,
+  );
+  return response.data;
+}
+
+export async function getFeiJianReplayReadinessApi(batchId: number): Promise<any> {
+  const response = await baseRequestClient.get<any>(
+    `/feijian/import-batches/${batchId}/replay-readiness/`,
   );
   return response.data;
 }

@@ -118,7 +118,12 @@ function getDisplayRuleDescription(row: RuleItem) {
   return (row as any).descriptionEnglish || getRuleDescriptionEnglish(row.description) || row.description || '-';
 }
 
-const supportedRuleTypes = new Set(['超限定用药', '超标准收费', '重复收费']);
+const supportedRuleTypes = new Set([
+  '超限定用药',
+  '超标准收费',
+  '超频次收费',
+  '重复收费',
+]);
 const selectedRules = ref<RuleItem[]>([]);
 const filteredRules = computed(() => {
   const query = ruleSearchQuery.value.trim().toLowerCase();

@@ -21,6 +21,7 @@ import {
   getRuleImportTasksApi,
   uploadRuleImportApi,
 } from '../../../api/ruleImport';
+import { getRuleNameEnglish } from '#/config/rule-type';
 
 const ALLOWED_EXTS = ['pdf', 'xlsx', 'xls'];
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -67,6 +68,7 @@ const TERM_TRANSLATIONS: Record<string, string> = {
   尿蛋白定量: 'Urine protein quantification',
   '急诊监护费': 'Emergency monitoring fee',
   '急诊诊查费': 'Emergency consultation fee',
+  '普通病房床位费': 'General ward bed fee',
 };
 
 const CONSTRAINT_TRANSLATIONS: Record<string, string> = {
@@ -94,6 +96,10 @@ const CONSTRAINT_TRANSLATIONS: Record<string, string> = {
     'May not be charged together with emergency consultation fee on the same day',
   '急诊监护费单日不得与急诊诊查费同时收费':
     'Emergency monitoring fee may not be charged together with emergency consultation fee on the same day',
+  '单日不得与普通病房床位费同时收费':
+    'May not be charged on the same day as the general ward bed fee',
+  '急诊监护费单日不得与普通病房床位费同时收费':
+    'Emergency monitoring fee may not be charged on the same day as the general ward bed fee',
 };
 
 const POLICY_EXAMPLE = {
@@ -186,12 +192,15 @@ function translateExtractedText(value?: string) {
 function targetObjectText(row: ExtractedRule) {
   // Keep identical policy objects visibly identical even when an extraction
   // response includes a different per-row LLM translation.
-  return TERM_TRANSLATIONS[row.constrained_object] ||
+  const candidate = TERM_TRANSLATIONS[row.constrained_object] ||
     row.constrained_object_en ||
     translateExtractedText(row.constrained_object);
+  return getRuleNameEnglish(candidate) || candidate;
 }
 
 function constraintText(row: ExtractedRule) {
+  const authoritative = CONSTRAINT_TRANSLATIONS[row.constraint_value];
+  if (authoritative) return authoritative;
   return row.constraint_value_en || translateExtractedText(row.constraint_value);
 }
 

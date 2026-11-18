@@ -57,6 +57,8 @@ const RULE_NAME_LABEL_MAP: Record<string, string> = {
   'Ⅱ级护理': 'Level II nursing care',
   三人床: 'Three-person ward bed',
   '普通病房床位费(三人)': 'General ward bed fee (three-person room)',
+  普通病房床位费: 'General Ward Bed Fee',
+  急诊监护费: 'Emergency Monitoring Fee',
   住院诊查费: 'Inpatient consultation fee',
   气管切开护理: 'Tracheostomy care',
   耳部特殊治疗: 'Special ear treatment',
@@ -77,7 +79,22 @@ const RULE_NAME_LABEL_MAP: Record<string, string> = {
   静脉采血: 'Venous blood collection',
 };
 
+const RULE_NAME_ENGLISH_ALIAS_MAP: Record<string, string> = {
+  'glycated hemoglobin assay': 'Glycated Hemoglobin Assay',
+  'glycated hemoglobin test': 'Glycated Hemoglobin Assay',
+  'glycated haemoglobin assay': 'Glycated Hemoglobin Assay',
+  'glycated haemoglobin test': 'Glycated Hemoglobin Assay',
+  'calcium acetate': 'Calcium acetate tablets',
+  'calcium acetate tablet': 'Calcium acetate tablets',
+  'calcium acetate tablets': 'Calcium acetate tablets',
+  ilaprazole: 'Ilaprazole',
+  'entecavir oral solution': 'Entecavir Oral Solution',
+  'emergency monitoring fee': 'Emergency Monitoring Fee',
+};
+
 const RULE_NAME_TERM_MAP: Record<string, string> = {
+  免疫化学法加收: 'Immunochemical Method Surcharge',
+  色谱法加收: 'Chromatographic Method Surcharge',
   一般专项护理: 'general specialized nursing care',
   三人床: 'three-person ward bed',
   中心静脉压测定: 'central venous pressure measurement',
@@ -233,12 +250,24 @@ function translateRuleDescription(value: string) {
 }
 
 function translateRuleName(value: string) {
+  const canonicalEnglish = RULE_NAME_ENGLISH_ALIAS_MAP[value.toLowerCase()];
+  if (canonicalEnglish) return canonicalEnglish;
   if (RULE_NAME_LABEL_MAP[value]) return RULE_NAME_LABEL_MAP[value];
 
   const matchedKey = Object.keys(RULE_NAME_LABEL_MAP).find((key) =>
     value.includes(key),
   );
-  if (matchedKey) return RULE_NAME_LABEL_MAP[matchedKey];
+  if (matchedKey) {
+    if (value === matchedKey) return RULE_NAME_LABEL_MAP[matchedKey];
+    const rendered = (Object.entries(RULE_NAME_TERM_MAP) as [string, string][]).reduce(
+      (text, [term, english]) => text.replaceAll(term, english),
+      value.replace(matchedKey, RULE_NAME_LABEL_MAP[matchedKey]),
+    ).replaceAll('（', ' (').replaceAll('）', ')');
+    // Do not present a partial translation as English. The caller can retain
+    // the original value when a verified term map does not cover the suffix.
+    if (!/[\u3400-\u9fff]/.test(rendered)) return rendered;
+    return RULE_NAME_LABEL_MAP[matchedKey];
+  }
 
   const matchedTerms = Object.entries(RULE_NAME_TERM_MAP)
     .filter(([term]) => value.includes(term))

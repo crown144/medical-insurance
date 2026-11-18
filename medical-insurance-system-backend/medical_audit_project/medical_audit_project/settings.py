@@ -212,7 +212,7 @@ import os as _os
 # # 规则抽取用的模型
 # RULE_IMPORT_LLM_MODEL_EXTRACT = _os.environ.get(
 #     'RULE_IMPORT_LLM_MODEL_EXTRACT', 'qwen',
-# )
+# )sk-ws-H.PPIXPIH.2d4j.MEYCIQD7dI-uuyyuKSYmfgPpfM8NGdRdw07UU3tOpCsJZKCcegIhAM9wcTzhSZWdwK4CBtQk-1G-kIoSO_FkSxofsNRhE2HG
 RULE_IMPORT_LLM_API_KEY = _os.environ.get('RULE_IMPORT_LLM_API_KEY', '')
 RULE_IMPORT_LLM_BASE_URL = _os.environ.get(
     'RULE_IMPORT_LLM_BASE_URL', 'https://ws-a96ee3qy6pgzobqq.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
@@ -256,7 +256,7 @@ RULE_IMPORT_TASK_TIME_LIMIT = int(
 # ============================================================
 RULE_COMPILE_LLM_API_KEY = _os.environ.get(
     'RULE_COMPILE_LLM_API_KEY',
-    _os.environ.get('AGENTA_API_KEY', _os.environ.get('DASHSCOPE_API_KEY', 'sk-ws-H.PPIXPIH.2d4j.MEYCIQD7dI-uuyyuKSYmfgPpfM8NGdRdw07UU3tOpCsJZKCcegIhAM9wcTzhSZWdwK4CBtQk-1G-kIoSO_FkSxofsNRhE2HG')),
+    _os.environ.get('AGENTA_API_KEY', _os.environ.get('DASHSCOPE_API_KEY', '')),
 )
 RULE_COMPILE_LLM_BASE_URL = _os.environ.get(
     'RULE_COMPILE_LLM_BASE_URL',

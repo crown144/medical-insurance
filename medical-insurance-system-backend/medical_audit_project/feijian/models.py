@@ -90,3 +90,25 @@ class FeiJianRawRecord(models.Model):
 
     def __str__(self):
         return f"{self.hospitalization_no} - {self.issue_category or '未分类'}"
+
+
+class FeiJianManualReviewRequest(models.Model):
+    """An auditable human-review request; it never alters the audit decision."""
+    class Status(models.TextChoices):
+        UNDER_REVIEW = 'under_review', 'Under Review'
+
+    import_batch = models.ForeignKey(
+        FeiJianImportBatch, on_delete=models.CASCADE, related_name='manual_review_requests'
+    )
+    raw_record = models.ForeignKey(
+        FeiJianRawRecord, on_delete=models.CASCADE, related_name='manual_review_requests'
+    )
+    hospitalization_no = models.CharField(max_length=64)
+    audit_task_id = models.CharField(max_length=64, blank=True, default='')
+    comparison_status = models.CharField(max_length=32, blank=True, default='')
+    note = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=32, choices=Status.choices, default=Status.UNDER_REVIEW)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']

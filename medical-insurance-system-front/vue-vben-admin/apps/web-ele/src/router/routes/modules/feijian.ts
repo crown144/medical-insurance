@@ -10,6 +10,7 @@ const feijian: RouteRecordRaw = {
     title: 'Inspection Comparison',
     icon: 'mdi:file-search-outline',
     order: 30,
+    hideInMenu: true,
     hideChildrenInMenu: true,
   },
   redirect: '/feijian/manage',

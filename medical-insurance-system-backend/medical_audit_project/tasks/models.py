@@ -25,6 +25,9 @@ class Task(models.Model):
     started_at = models.DateTimeField("开始时间", null=True, blank=True)
     completed_at = models.DateTimeField("完成时间", null=True, blank=True)
     selected_schemas = models.JSONField("选择的检测方案", default=list, blank=True)
+    # Optional replay-only scope: {"hospitalization_id": [rule database ids]}.
+    # Empty for ordinary tasks, which retain their existing all-selected-rules behavior.
+    replay_rule_ids_by_case = models.JSONField("历史回放病例规则范围", default=dict, blank=True)
     repeat_charging_child_codes = models.JSONField("重复收费选择的子规则医保编码", default=list, blank=True)
     repeat_charging_pairs = models.JSONField("重复收费选择的父-子医保编码对", default=list, blank=True)
 

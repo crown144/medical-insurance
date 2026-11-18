@@ -62,8 +62,9 @@ class TaskSerializer(serializers.ModelSerializer):
         model = Task
         fields = ['id', 'name', 'status', 'hospitalization_ids', 'mdc_org_cd', 'summary', 'self_reflection',
                   'created_at', 'started_at', 'completed_at', 'rules',
-                  'rule_ids', 'selectedSchemas', 'repeatChargingChildCodes', 'repeatChargingPairs']
-        read_only_fields = ['status', 'summary', 'self_reflection', 'created_at', 'started_at', 'completed_at', 'rules']
+                  'rule_ids', 'selectedSchemas', 'repeatChargingChildCodes', 'repeatChargingPairs',
+                  'replay_rule_ids_by_case']
+        read_only_fields = ['status', 'summary', 'self_reflection', 'created_at', 'started_at', 'completed_at', 'rules', 'replay_rule_ids_by_case']
 
     def to_internal_value(self, data):
         data = data.copy()

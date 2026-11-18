@@ -46,6 +46,7 @@ TERM_TRANSLATIONS = {
     '尿蛋白定量': 'Urine protein quantification',
     '急诊监护费': 'Emergency monitoring fee',
     '急诊诊查费': 'Emergency consultation fee',
+    '普通病房床位费': 'General ward bed fee',
 }
 
 TEXT_TRANSLATIONS = {
@@ -73,6 +74,10 @@ TEXT_TRANSLATIONS = {
         'May not be charged together with emergency consultation fee on the same day',
     '急诊监护费单日不得与急诊诊查费同时收费':
         'Emergency monitoring fee may not be charged together with emergency consultation fee on the same day',
+    '单日不得与普通病房床位费同时收费':
+        'May not be charged on the same day as the general ward bed fee',
+    '急诊监护费单日不得与普通病房床位费同时收费':
+        'Emergency monitoring fee may not be charged on the same day as the general ward bed fee',
 }
 
 
@@ -88,6 +93,57 @@ def translate_rule_text(value):
     for cn, en in sorted(TERM_TRANSLATIONS.items(), key=lambda item: len(item[0]), reverse=True):
         translated = translated.replace(cn, en)
     return translated if translated != text else ''
+
+
+def _text_values(value):
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _text_values(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _text_values(item)
+    elif value is not None:
+        yield str(value)
+
+
+def restore_constraint_scope(source_value, evidence=None):
+    """Restore an explicit same-day clause that extraction may have shortened."""
+    source = str(source_value or '').strip()
+    if any(marker in source for marker in ('单日', '同日')):
+        return source
+    pattern = re.compile(
+        r'((?:单日|同日)不得与[“"\']?.+?[”"\']?同时收费)'
+    )
+    for text in _text_values(evidence):
+        match = pattern.search(text)
+        if match:
+            return match.group(1).strip()
+    return source
+
+
+def normalize_constraint_translation(source_value, translated_value='', evidence=None):
+    """Preserve explicit policy scope when normalizing an English display value."""
+    source = restore_constraint_scope(source_value, evidence)
+    translated = str(translated_value or '').strip()
+    if not source:
+        return translated
+    if source in TEXT_TRANSLATIONS:
+        return TEXT_TRANSLATIONS[source]
+
+    same_day_relation = re.search(
+        r'(?:单日|同日)不得与[“"\']?(.+?)[”"\']?同时收费',
+        source,
+    )
+    if same_day_relation:
+        related_source = same_day_relation.group(1).strip()
+        related = (
+            TERM_TRANSLATIONS.get(related_source)
+            or translate_rule_text(related_source)
+            or related_source
+        )
+        return f'May not be charged on the same day as the {related.lower()}'
+
+    return translated or translate_rule_text(source)
 
 
 def extract_json_from_llm(text):
@@ -382,6 +438,23 @@ def extract_rules_from_table(table, max_rows_per_table=40, chunk_size=20):
             )
             rules = _fallback_extract_rules_from_rows(chunk)
         if isinstance(rules, list):
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    continue
+                evidence_context = [rule.get('evidence'), *chunk]
+                rule['constraint_value'] = restore_constraint_scope(
+                    rule.get('constraint_value'),
+                    evidence_context,
+                )
+                rule['constrained_object_en'] = (
+                    translate_rule_text(rule.get('constrained_object'))
+                    or str(rule.get('constrained_object_en') or '').strip()
+                )
+                rule['constraint_value_en'] = normalize_constraint_translation(
+                    rule.get('constraint_value'),
+                    rule.get('constraint_value_en'),
+                    evidence_context,
+                )
             all_rules.extend(rules)
     return all_rules
 

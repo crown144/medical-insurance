@@ -15,6 +15,10 @@ from .binding_resolver import materialize_binding, resolve_bindings
 from .capability_catalog import CAPABILITY_CATALOG
 from .deterministic_compiler import compile_rule, validate_generated_code
 from .llm_binding_resolver import request_binding_plan
+from .logic_reconciler import (
+    reconcile_compilation_structure,
+    reconcile_logic_with_bindings,
+)
 from .semantic_decomposer import (
     SYSTEM_PROMPT,
     build_messages,
@@ -32,6 +36,7 @@ APPROVED_AUDIT_FUNCTIONS = {
     'get_val', 'filter_list', 'calc_numeric_stats', 'calc_date_interval_stats',
     'calc_stats', 'list_contains',
     'is_compare', 'llm_bool', 'submit_result', 'execute_compiled_plan',
+    'charge_same_day', 'charge_frequency_limit', 'charge_surcharge_limit',
 }
 SAFE_BUILTINS = {
     'all', 'any', 'bool', 'dict', 'enumerate', 'float', 'int', 'len',
@@ -186,6 +191,17 @@ class AgentAService:
         constraint_bindings = binding_result['constraint_bindings']
         binding_source = binding_result['binding_source']
         binding_validation = binding_result['binding_validation']
+        atoms, logic_tree, constraint_bindings, structure_corrections = (
+            reconcile_compilation_structure(
+                atoms,
+                logic_tree,
+                constraint_bindings,
+            )
+        )
+        logic_tree, logic_corrections = reconcile_logic_with_bindings(
+            logic_tree,
+            constraint_bindings,
+        )
 
         if not binding_validation['valid']:
             generated_code = ''
@@ -214,6 +230,7 @@ class AgentAService:
             'llm_config': model_config,
             'binding_source': binding_source,
             'binding_mode': binding_mode,
+            'logic_corrections': [*structure_corrections, *logic_corrections],
         }
         tools = sorted({
             binding['audit_function']
@@ -299,6 +316,16 @@ class AgentAService:
                 binding, role='constraint', atom=atom, irr=irr,
             ))
 
+        atoms, logic_tree, bindings, structure_corrections = reconcile_compilation_structure(
+            atoms,
+            logic_tree,
+            bindings,
+        )
+        logic_tree, logic_corrections = reconcile_logic_with_bindings(
+            logic_tree,
+            bindings,
+        )
+
         generated_code = compile_rule(logic_tree, applicability, bindings)
         validation = validate_generated_code(generated_code)
         public_applicability = {k: v for k, v in applicability.items() if k != 'runtime'}
@@ -314,7 +341,11 @@ class AgentAService:
             tool_schema=tools,
             generated_code=generated_code,
             validation=validation,
-            rule_snapshot={'runtime_mode': 'human_corrected_draft', 'runtime_label': 'Human-corrected draft compiled deterministically'},
+            rule_snapshot={
+                'runtime_mode': 'human_corrected_draft',
+                'runtime_label': 'Human-corrected draft compiled deterministically',
+                'logic_corrections': [*structure_corrections, *logic_corrections],
+            },
             irr=irr,
             atomic_constraints=atoms,
             logic_tree=logic_tree,

@@ -10,6 +10,7 @@ APPROVED_CALLS = {
     'get_val', 'filter_list', 'calc_numeric_stats', 'calc_date_interval_stats',
     'calc_stats', 'list_contains', 'is_compare', 'llm_bool',
     'submit_result', 'execute_compiled_plan', 'any', 'len', 'str',
+    'charge_same_day', 'charge_frequency_limit', 'charge_surcharge_limit',
 }
 
 
@@ -45,7 +46,11 @@ def compile_rule(
     for binding in all_bindings:
         runtime = binding['runtime']
         mode = runtime.get('mode', 'list_filter')
-        if mode not in {'list_filter', 'numeric_comparison', 'list_membership', 'llm_bool'}:
+        if mode not in {
+            'list_filter', 'numeric_comparison', 'list_membership', 'llm_bool',
+            'charge_same_day_relation', 'charge_frequency_limit',
+            'charge_surcharge_limit',
+        }:
             raise ValueError(f'Unsupported runtime mode {mode}; compilation needs revision.')
         if runtime.get('relation') == 'same_time_with_applicability':
             raise ValueError('Same-time charge binding needs revision before compilation.')
