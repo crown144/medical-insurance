@@ -36,6 +36,18 @@ class RevisionTests(unittest.TestCase):
         result.pop('_applied_operations', None)
         return result
 
+    def test_vague_feedback_is_rejected_without_calling_model(self):
+        with patch.object(service.AgentAService, '_create_client') as create_client:
+            for feedback in ('change', 'Fix it!', '修改一下'):
+                with self.subTest(feedback=feedback), self.assertRaisesRegex(ValueError, 'describe what should change'):
+                    service.request_revision(self.draft, self.irr, feedback)
+            create_client.assert_not_called()
+
+    def test_specific_short_feedback_reaches_revision_pipeline(self):
+        with patch.object(service, 'canonical_draft', side_effect=RuntimeError('pipeline reached')):
+            with self.assertRaisesRegex(RuntimeError, 'pipeline reached'):
+                service.request_revision(self.draft, self.irr, 'Change A1 to A2')
+
     def test_typed_logic_revision_preserves_bindings_and_changes_runtime(self):
         revised = self.apply({'operation': 'set_logic', 'target': 'DecisionLogic',
                               'logic_tree': {'and': ['A1', 'A2']}})

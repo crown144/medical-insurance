@@ -31,8 +31,9 @@ const legacyRuleCenter: RouteRecordRaw = {
           name: 'RuleBatchConvert',
           component: () => import('#/views/rule/flow/RuleBatchConvert.vue'),
           meta: {
+            activePath: '/rule-discovery',
             title: 'Rule Discovery',
-            icon: 'mdi:file-document-outline',
+            icon: 'lucide:file-search',
             hideInMenu: true,
           },
         },
@@ -41,8 +42,9 @@ const legacyRuleCenter: RouteRecordRaw = {
           name: 'RuleCompile',
           component: () => import('#/views/rule/flow/RuleCompile.vue'),
           meta: {
+            activePath: '/rule-compilation',
             title: 'Rule Compilation',
-            icon: 'mdi:cog-outline',
+            icon: 'lucide:workflow',
             hideInMenu: true,
           },
         },
@@ -106,7 +108,7 @@ const ruleDiscovery: RouteRecordRaw = {
   component: BasicLayout,
   meta: {
     title: 'Rule Discovery',
-    icon: 'mdi:file-document-outline',
+    icon: 'lucide:file-search',
     order: 10,
   },
   redirect: '/rule/import/batch-convert',
@@ -129,7 +131,7 @@ const ruleCompilation: RouteRecordRaw = {
   component: BasicLayout,
   meta: {
     title: 'Rule Compilation',
-    icon: 'mdi:cog-outline',
+    icon: 'lucide:workflow',
     order: 11,
   },
   redirect: '/rule/import/compile',

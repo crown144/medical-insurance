@@ -47,6 +47,42 @@ class RuleSerializerTests(TestCase):
         self.assertEqual(serializer.validated_data, {'status': True})
 
 
+class RuleDeleteApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.rule = Rule.objects.create(
+            rule_id='R-DELETE-TEST',
+            drug_name='Delete test rule',
+            description='Rule used to verify database deletion.',
+        )
+
+    def test_delete_removes_rule_from_database(self):
+        response = self.client.delete(f'/api/rules/{self.rule.id}/')
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(Rule.objects.filter(id=self.rule.id).exists())
+
+    def test_delete_explains_when_audit_results_protect_rule(self):
+        from results.models import Result
+        from tasks.models import Task
+
+        task = Task.objects.create(
+            name='Protected result task',
+            hospitalization_ids=['ZY-DELETE-TEST'],
+        )
+        Result.objects.create(
+            task=task,
+            rule=self.rule,
+            hospitalization_id='ZY-DELETE-TEST',
+        )
+
+        response = self.client.delete(f'/api/rules/{self.rule.id}/')
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('existing audit results', response.data['detail'])
+        self.assertTrue(Rule.objects.filter(id=self.rule.id).exists())
+
+
 class CatalogConstrainedBindingTests(SimpleTestCase):
     irr = {
         'rule_category': 'Restricted Medication Use',

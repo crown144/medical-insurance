@@ -354,6 +354,7 @@ def _verify_feedback(feedback: str, proposed: dict[str, Any]) -> None:
 
 REVISION_INSTRUCTIONS = '''You translate human correction feedback into typed operations for a medical-insurance rule compiler.
 Return one JSON object with keys summary and operations. Do not return a modified draft, Python, Markdown, or prose outside JSON.
+Only propose changes that are explicitly specified by the feedback. Never infer an intended change from the draft, policy, earlier model output, or a validation error. If the feedback does not clearly identify both what should change and the intended change, return {"summary":"","operations":[],"error":"Please describe what should change and how it should be changed."}. A validation retry must not invent missing user instructions.
 Every operation must use one of these forms:
 1. {"operation":"set_evidence_sources","target":"Applicability|A1|...","paths":["physical.path"]}
 2. {"operation":"replace_evidence_source","target":"...","old_path":"...","new_path":"..."}
@@ -399,6 +400,13 @@ def _model_request(client: Any, model: str, payload: dict[str, Any], repair_erro
 def request_revision(raw: Any, irr: dict[str, str], feedback: Any) -> dict[str, Any]:
     if not isinstance(feedback, str) or not feedback.strip() or len(feedback) > 8000:
         raise ValueError('Enter revision feedback (up to 8,000 characters).')
+    normalized_feedback = feedback.strip().casefold().strip(' .!?。！？')
+    if normalized_feedback in {
+        'change', 'modify', 'edit', 'fix', 'revise', 'update', 'change it',
+        'modify it', 'edit it', 'fix it', 'revise it', 'update it',
+        '修改', '更改', '调整', '修正', '改一下', '修改一下', '更改一下', '调整一下',
+    }:
+        raise ValueError('Please describe what should change and how it should be changed.')
     draft = canonical_draft(raw, irr)
     payload = {
         'policy': irr, 'current_draft': draft, 'feedback': feedback.strip(),

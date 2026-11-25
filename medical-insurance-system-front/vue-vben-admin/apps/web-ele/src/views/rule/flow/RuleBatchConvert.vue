@@ -7,7 +7,7 @@ import type {
 
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
-import { Download, Refresh, UploadFilled } from '@element-plus/icons-vue';
+import { Download, FileSearch, FileText, History, RotateCw, Upload } from '@vben/icons';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 import {
@@ -560,32 +560,27 @@ onUnmounted(() => {
 <template>
   <div class="page-wrap">
     <div class="content-card">
-      <div class="page-title">
-        <div class="title-bar"></div>
+      <header class="page-title">
+        <span class="page-title__icon" aria-hidden="true"><FileSearch :size="24" :stroke-width="1.75" /></span>
         <div class="title-copy">
-          <div class="title-main">Rule Discovery</div>
-          <div class="title-sub">
-            Upload drug or billing catalog files (PDF or Excel). The system
-            automatically extracts audit rules for review before writing them
-            into the rule library.
-          </div>
+          <div class="page-title__eyebrow">RULEFLOW / DISCOVERY</div>
+          <h1 class="title-main">Rule Discovery</h1>
+          <p class="title-sub">Turn policy documents into reviewable, traceable rules.</p>
         </div>
-        <el-button :icon="Download" @click="handleDownloadExample">
-          Download Policy Example
-        </el-button>
-      </div>
+        <el-button class="header-action" @click="handleDownloadExample"><Download :size="16" aria-hidden="true" />Download Policy Example</el-button>
+      </header>
 
-      <el-tabs v-model="activeTab" type="border-card" class="main-tabs">
+      <el-tabs v-model="activeTab" class="main-tabs">
         <el-tab-pane label="Upload & Convert" name="upload">
           <div class="upload-panel">
-            <div class="upload-box" @click="triggerFileSelect">
-              <el-icon class="upload-icon"><UploadFilled /></el-icon>
+            <div class="upload-panel__heading"><span class="section-icon"><FileText :size="18" aria-hidden="true" /></span><div><strong>Policy Document</strong><p>Upload a policy file to extract rules and inspect their source.</p></div></div>
+            <div class="upload-box" role="button" tabindex="0" aria-label="Choose a policy document" @click="triggerFileSelect" @keydown.enter.prevent="triggerFileSelect" @keydown.space.prevent="triggerFileSelect">
+              <span class="upload-icon"><Upload :size="24" :stroke-width="1.75" aria-hidden="true" /></span>
               <div v-if="selectedFile" class="upload-file">
-                {{ selectedFile.name }} ({{ formatFileSize(selectedFile.size) }})
+                <strong>{{ selectedFile.name }}</strong><span>{{ formatFileSize(selectedFile.size) }} · Ready to convert</span>
               </div>
               <div v-else class="upload-hint">
-                Click to select a file. Supported formats: .pdf / .xlsx / .xls,
-                up to 50 MB.
+                <strong>Choose a policy file</strong><span>PDF or Excel · Up to 50 MB</span>
               </div>
               <input
                 ref="fileInputRef"
@@ -597,7 +592,7 @@ onUnmounted(() => {
             </div>
             <div v-if="selectedFile" class="upload-preview">
               <div class="upload-preview__header">
-                <span>Document Preview</span>
+                <span><FileText :size="16" aria-hidden="true" />Document Preview</span>
                 <el-tag size="small" type="info">{{ isSelectedPdf ? 'PDF' : 'Spreadsheet' }}</el-tag>
               </div>
               <iframe
@@ -620,13 +615,13 @@ onUnmounted(() => {
                 :disabled="polling"
                 @click="handleSubmit"
               >
-                {{ submitting ? 'Submitting...' : 'Start Conversion' }}
+                <Upload v-if="!submitting" :size="16" aria-hidden="true" />{{ submitting ? 'Submitting...' : 'Start Conversion' }}
               </el-button>
             </div>
           </div>
 
           <div v-if="currentTask" class="task-status-panel">
-            <div class="list-title">Current Task</div>
+            <div class="list-title"><RotateCw :size="18" aria-hidden="true" />Current Task</div>
             <div class="status-row">
               <span class="status-name">{{ currentTask.task_name }}</span>
               <el-tag :type="getStatusType(currentTask.status)" size="small">
@@ -646,9 +641,9 @@ onUnmounted(() => {
               class="mt-2"
             />
             <div class="status-meta">
-              <span>Parsed Tables: {{ currentTask.table_count }}</span>
-              <span>Extracted Rules: {{ currentTask.rule_count }}</span>
-              <span>Imported: {{ currentTask.imported_count }}</span>
+              <span><small>Parsed Tables</small><strong>{{ currentTask.table_count }}</strong></span>
+              <span><small>Extracted Rules</small><strong>{{ currentTask.rule_count }}</strong></span>
+              <span><small>Imported</small><strong>{{ currentTask.imported_count }}</strong></span>
             </div>
             <el-alert
               v-if="currentTask.status === 'failed' && currentTask.error_detail"
@@ -665,7 +660,7 @@ onUnmounted(() => {
             class="result-panel"
           >
             <div class="result-header">
-              <div class="list-title">Extracted Rules</div>
+              <div class="result-header__title"><span class="section-icon"><FileSearch :size="18" aria-hidden="true" /></span><div class="list-title">Extracted Rules <span class="result-count">{{ rulesTotal }}</span></div></div>
               <div class="result-actions">
                 <el-select
                   v-model="ruleTypeFilter"
@@ -689,10 +684,9 @@ onUnmounted(() => {
                 </el-select>
                 <el-button
                   size="small"
-                  :icon="Download"
                   @click="handleDownload(currentTask.id)"
                 >
-                  Download JSON
+                  <Download :size="16" aria-hidden="true" />Download JSON
                 </el-button>
                 <el-button
                   size="small"
@@ -718,14 +712,13 @@ onUnmounted(() => {
               <el-table
                 :data="rules"
                 v-loading="rulesLoading"
-                border
                 size="small"
                 style="width: 100%"
                 @selection-change="onSelectionChange"
               >
                 <el-table-column type="selection" width="44" />
                 <el-table-column prop="seq" label="No." width="68" align="center" />
-                <el-table-column label="Rule Category" width="120">
+                <el-table-column label="Rule Category" min-width="150">
                   <template #default="{ row }">
                     <el-tag size="small" effect="light" :type="ruleTypeTagType(row.rule_type)" :class="{ 'rule-tag--duplicate': row.rule_type === 'DUPLICATE_CHARGE' }">
                       {{ ruleTypeLabel(row.rule_type) }}
@@ -734,8 +727,7 @@ onUnmounted(() => {
                 </el-table-column>
                 <el-table-column
                   label="Constraint Object"
-                  min-width="160"
-                  show-overflow-tooltip
+                  min-width="190"
                 >
                   <template #default="{ row }">
                     <span class="object-name">{{ targetObjectText(row) }}</span>
@@ -743,19 +735,18 @@ onUnmounted(() => {
                 </el-table-column>
                 <el-table-column
                   label="Constraint Condition"
-                  min-width="260"
-                  show-overflow-tooltip
+                  min-width="300"
                 >
                   <template #default="{ row }">
                     <span class="condition-text">{{ constraintText(row) }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="Trace" width="88" align="center">
+                <el-table-column label="Trace" width="105" align="center">
                   <template #default="{ row }">
-                    <el-button link type="primary" @click="openTrace(row)">View</el-button>
+                    <el-button link type="primary" @click="openTrace(row)"><FileSearch :size="15" aria-hidden="true" />View</el-button>
                   </template>
                 </el-table-column>
-                <el-table-column label="Imported" width="80" align="center">
+                <el-table-column label="Imported" width="105" align="center">
                   <template #default="{ row }">
                     <el-tag
                       :type="row.is_imported ? 'success' : 'info'"
@@ -788,26 +779,20 @@ onUnmounted(() => {
           <el-empty
             v-if="!currentTask"
             description="Upload a file and start the conversion process"
-            class="mt-3"
+            class="empty-task"
           />
         </el-tab-pane>
 
         <el-tab-pane label="Conversion History" name="history">
           <div class="tab-header">
-            <div class="tab-desc">
-              Review previous conversion tasks, revisit results, download outputs,
-              or cancel running jobs.
-            </div>
-            <el-button :icon="Refresh" size="small" @click="loadHistory">
-              Refresh
-            </el-button>
+            <div class="tab-header__title"><span class="section-icon"><History :size="18" aria-hidden="true" /></span><div><div class="list-title">Conversion History</div><div class="tab-desc">Review previous tasks, revisit results and download outputs.</div></div></div>
+            <el-button size="small" @click="loadHistory"><RotateCw :size="16" aria-hidden="true" />Refresh</el-button>
           </div>
 
           <div class="table-card">
             <el-table
               :data="historyList"
               v-loading="historyLoading"
-              border
               style="width: 100%"
             >
               <el-table-column prop="id" label="ID" width="64" align="center" />
@@ -1229,6 +1214,112 @@ onUnmounted(() => {
 }
 .mt-3 {
   margin-top: 16px;
+}
+
+/* Match the Rule Compilation workspace while keeping Discovery's source color. */
+.page-wrap { --rf-ink:#0f172a; --rf-muted:#64748b; --rf-line:#e2e8f0; box-sizing:border-box; padding:24px clamp(16px,2vw,32px) 40px; color:var(--rf-ink); background:#f5f7fb; }
+.content-card { padding:0; background:transparent; border:0; border-radius:0; box-shadow:none; }
+.page-title { gap:18px; align-items:center; min-height:108px; padding:8px 0 20px; margin-bottom:20px; border-bottom:1px solid #dfe5ef; }
+.page-title__icon { display:grid; flex:0 0 48px; width:48px; height:48px; place-items:center; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:14px; }
+.title-copy { min-width:0; }
+.page-title__eyebrow { color:#64748b; font-size:11px; font-weight:700; letter-spacing:.08em; }
+.title-main { margin:4px 0 0; color:#0f172a; font-size:30px; font-weight:650; line-height:1.27; }
+.title-sub { margin:5px 0 0; color:#475569; font-size:14px; line-height:1.57; }
+.header-action { min-height:40px; margin-left:auto; padding:0 14px; color:#475569; border-color:#cbd5e1; border-radius:8px; font-size:14px; }
+.header-action svg, .form-actions svg, .result-actions svg, .tab-header .el-button svg, .extracted-rules-table .el-button svg { flex:none; margin-right:7px; }
+.main-tabs { background:transparent; border:0; box-shadow:none; }
+.main-tabs :deep(.el-tabs__header) { margin:0 0 20px; background:transparent; border-bottom:1px solid #dfe5ef; }
+.main-tabs :deep(.el-tabs__nav-wrap::after) { display:none; }
+.main-tabs :deep(.el-tabs__item) { height:44px; padding:0 22px; color:#475569; font-size:14px; font-weight:500; }
+.main-tabs :deep(.el-tabs__item.is-active) { color:#1d4ed8; font-weight:600; }
+.main-tabs :deep(.el-tabs__active-bar) { height:2px; background:#2563eb; }
+.main-tabs :deep(.el-tabs__content) { overflow:visible; padding:0; }
+.upload-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:16px 20px; padding:20px; background:white; border:1px solid #dde4f0; border-radius:16px; box-shadow:0 4px 20px rgb(15 23 42 / 5%); }
+.upload-panel:has(.upload-preview) { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+.upload-panel__heading { display:flex; grid-column:1 / -1; gap:12px; align-items:center; padding-bottom:2px; }
+.upload-panel__heading strong { color:#0f172a; font-size:16px; font-weight:600; }
+.upload-panel__heading p { margin:3px 0 0; color:#64748b; font-size:13px; line-height:20px; }
+.section-icon { display:grid; flex:0 0 32px; width:32px; height:32px; place-items:center; color:#0e7490; background:#ecfeff; border-radius:8px; }
+.upload-box { width:100%; min-width:0; height:210px; padding:20px; gap:12px; background:#f8fafc; border:1px dashed #7c8ca3; border-radius:12px; transition:background 120ms ease,border-color 120ms ease,box-shadow 120ms ease; }
+.upload-box:hover, .upload-box:focus-visible { background:#f0f9fc; border-color:#0e7490; box-shadow:0 0 0 3px rgb(14 116 144 / 12%); transform:none; outline:0; }
+.upload-icon { display:grid; width:48px; height:48px; place-items:center; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:12px; }
+.upload-hint, .upload-file { display:flex; flex-direction:column; gap:5px; max-width:100%; padding:0 12px; color:#475569; font-size:13px; line-height:20px; text-align:center; overflow-wrap:anywhere; word-break:normal; }
+.upload-hint strong, .upload-file strong { color:#0f172a; font-size:16px; font-weight:600; line-height:24px; }
+.upload-hint span, .upload-file span { color:#64748b; }
+.upload-preview { min-width:0; height:210px; border-color:#e2e8f0; border-radius:12px; box-shadow:none; }
+.upload-preview__header { min-height:42px; padding:0 14px; color:#334155; background:#f8fafc; border-bottom-color:#e2e8f0; font-size:13px; }
+.upload-preview__header > span { display:inline-flex; gap:8px; align-items:center; }
+.upload-preview__header svg { color:#0e7490; }
+.upload-preview__summary { padding:16px; color:#475569; font-size:14px; overflow-wrap:anywhere; word-break:normal; }
+.upload-preview__summary span { color:#64748b; }
+.upload-preview__filetype { color:#0e7490; font-size:24px; }
+.form-actions { grid-column:1 / -1; gap:8px; justify-content:flex-end; margin:0; padding-top:2px; }
+.form-actions .el-button { min-height:40px; margin:0; padding:0 16px; border-radius:8px; font-size:14px; }
+.form-actions .el-button--primary { color:#fff; background:#2563eb; border-color:#2563eb; font-weight:600; }
+.form-actions .el-button--primary:hover { background:#1d4ed8; border-color:#1d4ed8; }
+.task-status-panel { margin-top:24px; padding:18px 20px; background:#fff; border:1px solid #e2e8f0; border-radius:12px; }
+.task-status-panel .list-title { margin-bottom:12px; }
+.list-title { display:inline-flex; gap:9px; align-items:center; color:#0f172a; font-size:16px; font-weight:600; line-height:24px; }
+.list-title svg { color:#0e7490; }
+.status-row { flex-wrap:wrap; gap:8px 12px; }
+.status-name { min-width:0; color:#0f172a; font-size:15px; overflow-wrap:anywhere; }
+.status-row .muted { color:#64748b; }
+.task-status-panel :deep(.el-progress-bar__outer) { height:7px !important; background:#e9eef5; }
+.status-meta { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; margin-top:16px; padding-top:14px; border-top:1px solid #e2e8f0; }
+.status-meta > span { display:flex; flex-direction:column; gap:2px; padding:0 16px; border-right:1px solid #e2e8f0; }
+.status-meta > span:first-child { padding-left:0; }
+.status-meta > span:last-child { border:0; }
+.status-meta small { color:#64748b; font-size:12px; }
+.status-meta strong { color:#0f172a; font-size:25px; line-height:32px; font-weight:650; font-variant-numeric:tabular-nums; }
+.status-meta > span:nth-child(2) strong { color:#0e7490; }
+.status-meta > span:nth-child(3) strong { color:#15803d; }
+.result-panel { margin-top:24px; }
+.result-header { gap:16px; flex-wrap:wrap; align-items:center; margin:0 0 12px; }
+.result-header__title, .tab-header__title { display:flex; gap:12px; align-items:center; min-width:0; }
+.result-count { display:inline-grid; min-width:24px; height:24px; padding:0 5px; place-items:center; color:#0e7490; background:#ecfeff; border-radius:6px; font-size:12px; font-variant-numeric:tabular-nums; }
+.result-actions { flex-wrap:wrap; margin-left:auto; }
+.result-actions .el-button { min-height:36px; margin:0; border-radius:8px; }
+.result-actions .el-button--primary { background:#2563eb; border-color:#2563eb; }
+.result-actions :deep(.el-select__wrapper) { min-height:36px; border-radius:8px; }
+.table-card { padding:0; overflow:hidden; background:#fff; border:1px solid #e2e8f0; border-radius:12px; }
+.table-card :deep(th.el-table__cell), .extracted-rules-table :deep(.el-table__header th.el-table__cell) { height:44px; color:#475569; background:#f8fafc; font-size:12px; font-weight:600; letter-spacing:0; }
+.table-card :deep(td.el-table__cell) { padding:12px 0; color:#334155; font-size:14px; line-height:22px; }
+.table-card :deep(.el-table__row:hover > td.el-table__cell) { background:#f8fafc; }
+.table-card :deep(.el-table__row td .cell) { white-space:normal; overflow-wrap:anywhere; }
+.object-name { max-width:100%; overflow:visible; color:#0f172a; font-size:14px; font-weight:600; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; }
+.condition-text { color:#334155; font-size:14px; line-height:22px; white-space:normal; overflow-wrap:anywhere; }
+.extracted-rules-table :deep(.el-tag) { max-width:100%; height:auto; min-height:24px; white-space:normal; line-height:18px; }
+.extracted-rules-table :deep(.el-tag__content) { white-space:normal; }
+.pager { padding:12px 16px; border-top:1px solid #e2e8f0; }
+.pager :deep(.el-pagination) { flex-wrap:wrap; }
+.tab-header { gap:16px; margin-bottom:16px; }
+.tab-desc { margin-top:3px; color:#64748b; font-size:13px; line-height:20px; }
+.tab-header .el-button { min-height:36px; border-radius:8px; }
+.trace-location { padding:12px 14px; color:#0e7490; background:#ecfeff; border-left:3px solid #0e7490; border-radius:6px; font-size:13px; overflow-wrap:anywhere; }
+.trace-caption { color:#0f172a; font-size:15px; }
+.trace-record :deep(.el-descriptions__label) { color:#475569; background:#f8fafc; }
+.trace-record :deep(.el-descriptions__content) { color:#334155; overflow-wrap:anywhere; }
+.empty-task { min-height:170px; margin-top:20px; padding:22px; background:#fff; border:1px solid #e2e8f0; border-radius:12px; }
+.empty-task :deep(.el-empty__image) { width:72px; height:72px; }
+.empty-task :deep(.el-empty__description) { margin-top:8px; }
+.empty-task :deep(.el-empty__description p) { color:#64748b; font-size:13px; }
+@media (prefers-reduced-motion:reduce) { .upload-box { transition:none; } }
+
+@media (max-width: 880px) {
+  .upload-panel:has(.upload-preview) { grid-template-columns:minmax(0,1fr); }
+  .upload-panel__heading, .form-actions { grid-column:1; }
+  .upload-box { height:190px; }
+  .upload-preview { height:240px; }
+  .result-actions { margin-left:0; }
+}
+@media (max-width: 640px) {
+  .page-title { align-items:flex-start; flex-wrap:wrap; }
+  .title-main { font-size:24px; }
+  .header-action { margin-left:66px; }
+  .status-meta { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .status-meta > span { padding:0 8px; }
+  .status-meta strong { font-size:20px; }
+  .result-actions .el-button { margin:0; }
 }
 
 @media (max-width: 880px) {

@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1220" viewBox="0 0 1600 1220" role="img" aria-labelledby="title desc">
+  <title id="title">RuleFlow — Compilation visual concept</title>
+  <desc id="desc">Static design proposal with illustrative data, not an application screenshot. White and indigo compilation workspace with rule library, IRR, unchanged action labels, binding table, decision logic and code preview.</desc>
+  <defs>
+    <filter id="shadow" x="-10%" y="-20%" width="120%" height="145%"><feDropShadow dx="0" dy="5" stdDeviation="9" flood-color="#172554" flood-opacity=".055"/></filter>
+    <style>
+      text { font-family: 'Segoe UI', Arial, sans-serif; font-size:14px; fill:#0f172a; }
+      .muted { fill:#64748b; } .secondary { fill:#475569; } .blue { fill:#1d4ed8; } .indigo { fill:#4338ca; } .cyan { fill:#0e7490; }
+      .small { font-size:12px; } .tiny { font-size:11px; } .medium { font-weight:600; } .mono { font-family:Consolas, monospace; font-size:13px; }
+      .icon { fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+    </style>
+    <symbol id="workflow" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M6 9v6a3 3 0 0 0 3 3h6M9 6h6a3 3 0 0 1 3 3v6"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z M14 2v6h6M8 13h8M8 17h5"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 7C9 4 5 4 2 5v15c4-1 7-1 10 1 3-2 6-2 10-1V5c-3-1-7-1-10 2v14"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="m7 4 14 8-14 8Z"/></symbol>
+    <symbol id="archive" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="5" rx="1"/><path d="M5 8v13h14V8M10 12h4"/></symbol>
+    <symbol id="database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 8A8 8 0 1 0 20 16M20 3v5h-5"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="m15 4 5 5M4 16l-1 5 5-1L21 7a2 2 0 0 0-5-5ZM12 21h9"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 9 4v6c0 6-9 10-9 10S3 18 3 12V6ZM8 12l3 3 5-6"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2ZM7 3v6h9V3M7 21v-8h10v8"/></symbol>
+    <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M6 8v8M18 8c0 8-12 8-12 8"/></symbol>
+  </defs>
+  <rect width="1600" height="1220" fill="#f5f7fb"/>
+  <rect width="208" height="1220" fill="#fff"/><path d="M208 0v1220" stroke="#e2e8f0"/>
+  <rect x="24" y="24" width="32" height="32" rx="9" fill="#2563eb"/>
+  <use href="#workflow" x="30" y="30" width="20" height="20" class="icon" color="white"/>
+  <text x="66" y="47" style="font-size:21px;font-weight:650">RuleFlow</text>
+  <text x="24" y="81" class="small muted">Policy Compilation &amp; Audit</text>
+  <text x="24" y="135" class="tiny muted medium" letter-spacing="1.3">WORKSPACE</text>
+  <use href="#file" x="25" y="162" width="19" height="19" class="icon" color="#64748b"/><text x="56" y="177" class="secondary">Rule Discovery</text>
+  <rect x="12" y="200" width="184" height="46" rx="8" fill="#eff6ff"/><rect x="12" y="210" width="3" height="26" rx="1.5" fill="#2563eb"/>
+  <use href="#workflow" x="25" y="213" width="19" height="19" class="icon" color="#2563eb"/><text x="56" y="228" class="blue medium">Rule Compilation</text>
+  <use href="#shield" x="25" y="265" width="19" height="19" class="icon" color="#64748b"/><text x="56" y="280" class="secondary">Rule Execution</text>
+  <path d="M24 1140h160" stroke="#e2e8f0"/>
+  <text x="24" y="1166" class="small medium secondary">Research workspace</text><text x="24" y="1187" class="tiny muted">Static visual concept · v1.1</text>
+  <rect x="209" width="1391" height="56" fill="#fff"/><path d="M208 56h1392" stroke="#e2e8f0"/>
+  <text x="240" y="35" class="small muted">Workspace</text><text x="314" y="35" class="small muted">/</text><text x="332" y="35" class="small medium">Rule Compilation</text>
+  <rect x="1276" y="16" width="292" height="26" rx="6" fill="#f1f5f9"/><text x="1290" y="33" class="tiny secondary">DESIGN CONCEPT · ILLUSTRATIVE DATA</text>
+  <rect x="240" y="91" width="48" height="48" rx="14" fill="#eef2ff" stroke="#dde3ff"/>
+  <use href="#workflow" x="252" y="103" width="24" height="24" class="icon" color="#4338ca"/>
+  <text x="306" y="94" class="tiny medium muted" letter-spacing="1.2">RULEFLOW / COMPILATION</text>
+  <text x="306" y="128" style="font-size:30px;font-weight:650">Rule Compilation</text>
+  <text x="306" y="155" class="secondary">Turn policy constraints into inspectable execution logic.</text>
+  <path d="M240 178h1328" stroke="#dfe5ef"/>
+  <rect x="240" y="195" width="292" height="40" rx="10" fill="#e9eef5"/>
+  <rect x="244" y="199" width="120" height="32" rx="7" fill="#fff" stroke="#dce3ee"/>
+  <text x="270" y="220" class="medium">Single Rule</text><text x="383" y="220" class="secondary">Batch Compilation</text>
+  <!-- Library: existing controls are retained, not converted into a new workflow. -->
+  <rect x="240" y="255" width="272" height="650" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <use href="#book" x="257" y="276" width="18" height="18" class="icon" color="#475569"/>
+  <text x="285" y="291" class="medium">Rule Library</text>
+  <use href="#refresh" x="423" y="278" width="15" height="15" class="icon" color="#2563eb"/><text x="444" y="290" class="small blue">Refresh</text>
+  <path d="M240 311h272" stroke="#e2e8f0"/>
+  <rect x="256" y="327" width="240" height="40" rx="8" fill="#fff" stroke="#7c8ca3"/>
+  <use href="#search" x="267" y="339" width="16" height="16" class="icon" color="#64748b"/><text x="292" y="352" class="small muted">Search rules…</text>
+  <rect x="256" y="379" width="114" height="36" rx="8" fill="#fff" stroke="#b7cef8"/><text x="289" y="402" class="blue medium">Search</text>
+  <rect x="382" y="379" width="114" height="36" rx="8" fill="#fff" stroke="#cbd5e1"/><text x="422" y="402" class="secondary">Reset</text>
+  <rect x="248" y="435" width="256" height="88" rx="8" fill="#eff6ff"/><rect x="248" y="447" width="3" height="64" rx="1.5" fill="#2563eb"/>
+  <text x="262" y="459" class="small blue">01</text><text x="290" y="459" class="medium blue">Medication eligibility</text><text x="290" y="480" class="medium blue">— example rule</text><text x="290" y="506" class="small secondary">Restricted Medication</text>
+  <text x="262" y="552" class="small muted">02</text><text x="290" y="552" class="medium">Same-day charge check</text><text x="290" y="577" class="small muted">Duplicate Charge</text><path d="M260 597h232" stroke="#eef2f6"/>
+  <text x="262" y="625" class="small muted">03</text><text x="290" y="625" class="medium">Service frequency limit</text><text x="290" y="650" class="small muted">Excessive Frequency</text><path d="M260 670h232" stroke="#eef2f6"/>
+  <text x="262" y="698" class="small muted">04</text><text x="290" y="698" class="medium">Supplementary charge</text><text x="290" y="723" class="small muted">Over-standard Charge</text>
+  <path d="M240 811h272" stroke="#e2e8f0"/>
+  <text x="256" y="838" class="small muted">4 rules · illustrative list</text><rect x="405" y="822" width="90" height="26" rx="5" fill="#f8fafc" stroke="#e2e8f0"/><text x="416" y="840" class="small secondary">10 / page⌄</text>
+  <text x="333" y="880" class="muted">‹</text><rect x="365" y="860" width="30" height="30" rx="6" fill="#eff6ff"/><text x="376" y="881" class="blue medium">1</text><text x="419" y="880" class="muted">›</text>
+  <!-- Right hand workspace -->
+  <text x="536" y="274" class="medium secondary">Compilation Workspace</text>
+  <rect x="1465" y="252" width="103" height="26" rx="6" fill="#eef2ff"/><circle cx="1479" cy="265" r="3" fill="#4338ca"/><text x="1490" y="270" class="small indigo medium">Compiled</text>
+  <rect x="536" y="292" width="1032" height="228" rx="16" fill="#fff" stroke="#dde4f0" filter="url(#shadow)"/>
+  <use href="#layers" x="556" y="310" width="18" height="18" class="icon" color="#4338ca"/>
+  <text x="584" y="325" class="medium secondary">Intermediate Rule Representation</text><text x="1517" y="325" class="tiny muted medium">IRR</text>
+  <text x="556" y="360" style="font-size:20px;font-weight:600">Medication eligibility — example rule</text>
+  <text x="556" y="389" class="small muted">Rule Category</text><text x="946" y="389" class="small muted">Constraint Object</text>
+  <rect x="556" y="399" width="165" height="25" rx="5" fill="#fff" stroke="#dce3ee"/><text x="567" y="416" class="small secondary">Restricted Medication</text><text x="946" y="417" class="medium">Example medication</text>
+  <rect x="556" y="438" width="992" height="64" rx="8" fill="#f8fafc"/>
+  <text x="572" y="460" class="small muted">Constraint Condition</text><text x="572" y="486" style="font-size:16px">Reimbursement requires the diagnosis and treatment conditions stated in the source policy.</text>
+  <!-- All five existing actions remain visible -->
+  <rect x="536" y="537" width="162" height="40" rx="8" fill="#2563eb"/><use href="#play" x="550" y="549" width="16" height="16" class="icon" color="white"/><text x="575" y="562" style="fill:white;font-weight:600">Compile Rule</text>
+  <rect x="708" y="537" width="224" height="40" rx="8" fill="#fff" stroke="#7c8ca3"/><use href="#archive" x="720" y="549" width="16" height="16" class="icon" color="#475569"/><text x="745" y="562" class="secondary">View Saved Compilation</text>
+  <path d="M949 545v24" stroke="#d8e0ec"/>
+  <rect x="965" y="537" width="178" height="40" rx="8" fill="#fff" stroke="#cbd5e1"/><use href="#edit" x="977" y="549" width="16" height="16" class="icon" color="#475569"/><text x="1002" y="562" class="secondary">Request Revision</text>
+  <rect x="1153" y="537" width="181" height="40" rx="8" fill="#fff" stroke="#cbd5e1"/><use href="#shield" x="1165" y="549" width="16" height="16" class="icon" color="#475569"/><text x="1190" y="562" class="secondary">Validate Program</text>
+  <rect x="1344" y="537" width="93" height="40" rx="8" fill="#fff" stroke="#cbd5e1"/><use href="#save" x="1356" y="549" width="16" height="16" class="icon" color="#475569"/><text x="1381" y="562" class="secondary">Save</text>
+  <rect x="536" y="592" width="1032" height="36" rx="6" fill="#edf2f8"/>
+  <use href="#archive" x="549" y="602" width="16" height="16" class="icon" color="#526581"/><text x="575" y="615" class="small secondary"><tspan font-weight="600">Saved Compilation</tspan> · Previously compiled and saved result</text>
+  <!-- Bindings: same five columns -->
+  <rect x="536" y="648" width="1032" height="229" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <rect x="552" y="660" width="32" height="32" rx="8" fill="#eef2ff"/><use href="#workflow" x="559" y="667" width="18" height="18" class="icon" color="#4338ca"/>
+  <text x="596" y="682" style="font-size:16px;font-weight:600">Constraint-to-EMR Bindings</text><text x="1260" y="681" class="small muted">Atomic condition → EMR → Audit function</text>
+  <rect x="537" y="704" width="1030" height="40" fill="#f8fafc"/>
+  <text x="552" y="729" class="small medium secondary">Atomic ID</text><text x="643" y="729" class="small medium secondary">Normalized Constraint</text><text x="938" y="729" class="small medium cyan">EMR Data Source</text><text x="1133" y="729" class="small medium secondary">EMR Field</text><text x="1333" y="729" class="small medium secondary">Audit Function</text>
+  <rect x="552" y="764" width="54" height="24" rx="5" fill="#eef2ff"/><text x="563" y="781" class="mono indigo">A01</text>
+  <text x="643" y="773">Required diagnosis is present</text><text x="643" y="795" class="small muted">Condition from the policy rule</text>
+  <use href="#database" x="938" y="764" width="16" height="16" class="icon" color="#0e7490"/><text x="962" y="778">Diagnosis records</text><text x="1133" y="778" class="secondary">Diagnosis name</text>
+  <rect x="1333" y="760" width="210" height="30" rx="5" fill="#f1f5f9"/><text x="1344" y="780" class="mono secondary">{ } match_diagnosis</text>
+  <path d="M552 809h1000" stroke="#e8edf4"/>
+  <rect x="552" y="829" width="54" height="24" rx="5" fill="#eef2ff"/><text x="563" y="846" class="mono indigo">A02</text>
+  <text x="643" y="839">Treatment meets policy criteria</text><text x="643" y="861" class="small muted">Condition from the policy rule</text>
+  <use href="#database" x="938" y="829" width="16" height="16" class="icon" color="#0e7490"/><text x="962" y="843">Treatment records</text><text x="1133" y="843" class="secondary">Multiple Fields (2)</text><text x="1263" y="843" class="small blue">View</text>
+  <rect x="1333" y="825" width="210" height="30" rx="5" fill="#f1f5f9"/><text x="1344" y="845" class="mono secondary">{ } match_treatment</text>
+  <rect x="536" y="893" width="1032" height="78" rx="8" fill="#f5f3ff" stroke="#e4dffb"/>
+  <use href="#branch" x="552" y="907" width="16" height="16" class="icon" color="#4338ca"/><text x="577" y="920" class="small medium indigo">Decision Logic</text>
+  <text x="552" y="950" class="mono" style="font-size:15px;fill:#3730a3">A01 AND A02</text><text x="1414" y="950" class="tiny muted">Illustrative expression</text>
+  <!-- Code is deliberately a preview, not an editor or a new execution action. -->
+  <rect x="536" y="991" width="1032" height="214" rx="12" fill="#fff" stroke="#e2e8f0"/>
+  <use href="#code" x="552" y="1009" width="18" height="18" class="icon" color="#475569"/><text x="582" y="1024" style="font-size:16px;font-weight:600">Executable Logic Preview</text><text x="1443" y="1023" class="tiny medium muted">READABLE PYTHON</text>
+  <text x="552" y="1050" class="small secondary">A readable explanation generated from the execution plan. Conceptual helpers are not standalone executable code.</text>
+  <rect x="537" y="1066" width="1030" height="104" fill="#111c30"/>
+  <text x="557" y="1091" class="mono" style="fill:#94a3b8"># Illustrative layout content — not a generated RuleFlow program</text>
+  <text x="557" y="1114" class="mono" style="fill:#dce6f3">condition_a = match_diagnosis(record, policy)</text>
+  <text x="557" y="1137" class="mono" style="fill:#dce6f3">condition_b = match_treatment(record, policy)</text>
+  <text x="557" y="1160" class="mono" style="fill:#dce6f3">eligible = condition_a and condition_b</text>
+  <text x="552" y="1192" class="secondary">›</text><text x="575" y="1192" class="small medium secondary">Execution Plan</text>
+</svg>

@@ -12,8 +12,6 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
-import requests
-
 logger = logging.getLogger(__name__)
 
 
@@ -63,13 +61,20 @@ def llm_evidence(sources, question):
         'verbatim quote and its exact source_path. If unclear use unknown.\n'
         + json.dumps({'question': question, 'sources': sources}, ensure_ascii=False)
     )
+    client = None
     try:
-        response = requests.post('http://localhost:9033/v1/chat/completions', json={
-            'model': 'Qwen3-8b', 'messages': [{'role': 'user', 'content': prompt}],
-            'temperature': 0, 'max_tokens': 512,
-        }, timeout=10)
-        response.raise_for_status()
-        raw = response.json()['choices'][0]['message']['content'].strip()
+        from rules.services.agenta_service import AgentAService
+
+        client, model = AgentAService._create_client()
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{'role': 'user', 'content': prompt}],
+            temperature=0,
+            max_tokens=512,
+            response_format={'type': 'json_object'},
+            extra_body={'enable_thinking': False},
+        )
+        raw = (response.choices[0].message.content or '').strip()
         raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.I)
         answer = json.loads(raw)
         state, quote, path = answer.get('status'), answer.get('quote'), answer.get('source_path')
@@ -81,10 +86,16 @@ def llm_evidence(sources, question):
         return {'value': state == 'satisfied', 'insufficient_evidence': False,
                 'evidence': [{'source_path': path, 'text': quote, 'match_type': 'quotation'}],
                 'reason': str(answer.get('reason') or ''), 'searched_paths': paths}
-    except (ValueError, KeyError, TypeError, requests.RequestException) as exc:
-        logger.warning('Structured clinical assessment unavailable: %s', exc)
+    except Exception as exc:
+        logger.warning('Structured clinical assessment unavailable (%s)', type(exc).__name__)
         return {'value': False, 'insufficient_evidence': True, 'evidence': [],
                 'reason': 'Clinical evidence could not be verified.', 'searched_paths': paths}
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                logger.warning('Could not close clinical assessment client')
 
 
 def _compare(value, op, threshold):

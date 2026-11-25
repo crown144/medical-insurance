@@ -2,11 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
-import {
-  ArrowLeft,
-  Document,
-  Warning,
-} from '@element-plus/icons-vue';
+import { ArrowLeft, ClipboardCheck, FileText as Document, TriangleAlert as Warning } from '@vben/icons';
 import axios from 'axios';
 import { ElButton, ElEmpty, ElIcon } from 'element-plus';
 
@@ -22,8 +18,10 @@ const props = withDefaults(defineProps<{
   initialHospitalizationId?: string;
   initialResultId?: number | string;
   initialTaskId?: number | string;
+  conditionRecordView?: boolean;
 }>(), {
   embedded: false,
+  conditionRecordView: false,
   initialHospitalizationId: '',
   initialResultId: '',
   initialTaskId: '',
@@ -93,6 +91,10 @@ const jsonLines = shallowRef<string[]>([]);
 const medicalRecordRaw = shallowRef<any>(null);
 const recordVisible = ref(false);
 const evidenceTarget = ref<{ line: number; text: string } | null>(null);
+const evidenceTargets = ref<{ line: number; text: string }[]>([]);
+const selectedConditionId = ref('');
+const conditionLocationMessage = ref('Select a condition to view its evidence in the medical record.');
+const conditionLocationAttention = ref(false);
 const recordLineByPath = new Map<string, number>();
 
 const formatRecord = (value: unknown) => {
@@ -126,9 +128,10 @@ const evidenceLocation = (entry: EvidenceEntry) => {
   return jsonLines.value[line]?.includes(escapedText) ? line : null;
 };
 
-const viewRecordLine = async (line: number, text: string) => {
+const viewRecordLine = async (line: number, text: string, targets?: { line: number; text: string }[]) => {
   recordVisible.value = true;
   evidenceTarget.value = { line, text };
+  evidenceTargets.value = targets || [{ line, text }];
   await nextTick();
   // Wait for the newly visible record and its line wrapping to be laid out.
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -335,9 +338,6 @@ const visibleData = computed(() => {
 
   const lines = jsonLines.value.slice(start, end);
 
-  const highlightSet = new Set(
-    evidenceTarget.value ? [JSON.stringify(evidenceTarget.value.text).slice(1, -1)] : [],
-  );
   return {
     startOffset: linePositions.value[start],
     items: lines.map((line, index) => {
@@ -345,7 +345,8 @@ const visibleData = computed(() => {
       // 1. 先转义 HTML，防止 XSS，同时为了匹配 &quot;
       let html = escapeHtml(line);
 
-      if (highlightSet.size > 0 && evidenceTarget.value?.line === realIndex) {
+      const highlightSet = new Set(evidenceTargets.value.filter((target) => target.line === realIndex && target.text).map((target) => JSON.stringify(target.text).slice(1, -1)));
+      if (highlightSet.size > 0) {
         highlightSet.forEach((val) => {
           // 🟢 智能匹配修正：
           // 1. 转义 keyword，使其能匹配到 &quot; 等转义后的字符
@@ -389,6 +390,7 @@ const selectViolation = (v: ViolationItem) => {
   selectedViolation.value = v;
   recordVisible.value = false;
   evidenceTarget.value = null;
+  evidenceTargets.value = [];
 };
 
 watch(
@@ -669,6 +671,16 @@ const logicAlternatives = (node: any): string[][] => {
   }, [[]]);
 };
 
+const displayLogic = (node: any): string => {
+  if (typeof node === 'string') return node;
+  if (!node || typeof node !== 'object') return 'Decision logic unavailable.';
+  const [operator, raw] = Object.entries(node)[0] || [];
+  const children = Array.isArray(raw) ? raw : [raw];
+  if (operator === 'not') return `NOT (${displayLogic(children[0])})`;
+  if (operator === 'and' || operator === 'or') return `(${children.map(displayLogic).join(` ${operator.toUpperCase()} `)})`;
+  return 'Decision logic unavailable.';
+};
+
 const pathwayTitle = (descriptions: string[], position: number) => {
   const text = descriptions.join(' ').toLowerCase();
   if (/\badult\b/.test(text)) return 'Adult eligibility pathway';
@@ -699,6 +711,65 @@ const eligibilityBranches = computed<EligibilityBranch[]>(() => {
     return { id: `branch-${index + 1}`, title: pathwayTitle(atoms.map((atom) => atom.description), index), atoms, status };
   });
 });
+
+const conditionViewBranches = computed<EligibilityBranch[]>(() => {
+  if (eligibilityBranches.value.length) return eligibilityBranches.value;
+  const selected = selectedViolation.value;
+  if (!selected) return [];
+  const results = selected.audit_evidence?.atomic_results || {};
+  const descriptions = selected.current_rule_conditions || {};
+  const alternatives = logicAlternatives(selected.current_rule_logic_tree);
+  const ids = alternatives.length ? alternatives : [[...new Set([...Object.keys(descriptions), ...Object.keys(results)])]];
+  return ids.filter((branch) => branch.length).map((branch, index) => ({
+    id: `branch-${index + 1}`, title: alternatives.length > 1 ? `Pathway ${index + 1}` : 'Conditions', status: '',
+    atoms: branch.map((id) => {
+      const result = results[id];
+      const status = result?.status === 'satisfied' ? 'Satisfied' : result?.status === 'unsatisfied' ? 'Not satisfied' : result?.status === 'insufficient_evidence' ? 'Needs review' : 'Not evaluated';
+      return { id, description: descriptions[id] || result?.normalized_constraint || 'Condition description unavailable', status, result };
+    }),
+  }));
+});
+
+const selectCondition = (atom: EligibilityBranch['atoms'][number]) => {
+  selectedConditionId.value = atom.id;
+  evidenceTarget.value = null;
+  evidenceTargets.value = [];
+  conditionLocationAttention.value = false;
+  const condition = atom.result;
+  if (!condition || atom.status === 'Not evaluated') {
+    conditionLocationMessage.value = 'This condition was not evaluated.';
+    return;
+  }
+  const targets = (condition.evidence || []).flatMap((item) => {
+    const line = evidenceLocation(item);
+    return line === null ? [] : [{ line, text: item.text }];
+  });
+  if (targets.length) {
+    conditionLocationMessage.value = `Showing ${targets.length} evidence ${targets.length === 1 ? 'item' : 'items'} used to evaluate this condition.`;
+    void viewRecordLine(targets[0]!.line, targets[0]!.text, targets);
+    return;
+  }
+  const diagnosis = diagnosisLocation(condition);
+  if (isUnmatchedDiagnosis(condition) && diagnosis) {
+    conditionLocationMessage.value = 'No matching diagnosis was found in the diagnosis records checked.';
+    conditionLocationAttention.value = true;
+    void viewRecordLine(diagnosis.line, diagnosis.text);
+    return;
+  }
+  conditionLocationMessage.value = atom.status === 'Needs review'
+    ? 'Insufficient evidence to determine whether this condition is satisfied.'
+    : 'Evidence location is unavailable for this condition.';
+};
+
+watch([selectedViolation, conditionViewBranches, isLoading], () => {
+  if (!props.conditionRecordView || isLoading.value || !selectedViolation.value) return;
+  const atoms = conditionViewBranches.value.flatMap((branch) => branch.atoms);
+  const preferred = atoms.find((atom) => selectedViolation.value?.audit_evidence?.failed_atomic_ids?.includes(atom.id))
+    || atoms.find((atom) => selectedViolation.value?.audit_evidence?.insufficient_atomic_ids?.includes(atom.id))
+    || atoms.find((atom) => atom.result);
+  if (preferred) selectCondition(preferred);
+  else { selectedConditionId.value = ''; conditionLocationMessage.value = 'Condition-level evidence is unavailable for this result.'; }
+}, { flush: 'post' });
 
 const evidenceSectionTitle = computed(() =>
   isRestrictedMedication(selectedViolation.value) ? 'Supporting Clinical Evidence' : 'Supporting Evidence',
@@ -764,8 +835,9 @@ const decisionNarrative = (v: ViolationItem) => {
     <div v-if="!embedded" class="page-header-card">
       <div class="title-row">
         <div class="title-left">
-          <div class="title-bar"></div>
+          <span class="detail-header-icon" aria-hidden="true"><ClipboardCheck :size="24" :stroke-width="1.75" /></span>
           <div class="title-text">
+            <div class="detail-eyebrow">RULEFLOW / EXECUTION</div>
             <h1 class="page-title">Audit Result Detail</h1>
             <div class="sub-info">
               <span class="sub-item">Task: {{ taskId }}</span>
@@ -809,6 +881,37 @@ const decisionNarrative = (v: ViolationItem) => {
         <ElIcon><Warning /></ElIcon> {{ error }}
       </div>
 
+      <div v-else-if="conditionRecordView" class="grid-layout condition-record-layout">
+        <div class="panel condition-panel">
+          <div class="panel-header"><div class="panel-title">Eligibility Assessment</div></div>
+          <div v-if="selectedViolation" class="condition-panel__body">
+            <h2>{{ getViolationName(selectedViolation) }}</h2>
+            <p class="finding-category">{{ formatRuleType(selectedViolation.rule?.type) }}</p>
+            <p class="condition-policy">{{ getRuleDescription(selectedViolation) === 'English translation unavailable' ? selectedViolation.rule?.description : getRuleDescription(selectedViolation) }}</p>
+            <p class="condition-decision" :class="{ 'condition-decision--review': decisionStatus(selectedViolation) === 'Needs review' }">{{ decisionNarrative(selectedViolation) }}</p>
+            <div v-for="branch in conditionViewBranches" :key="branch.id" class="eligibility-branch">
+              <div class="eligibility-branch__heading"><strong>{{ branch.title }}</strong><span>{{ branch.status }}</span></div>
+              <button v-for="atom in branch.atoms" :key="atom.id" type="button" class="eligibility-atom condition-choice" :class="{ 'condition-choice--active': selectedConditionId === atom.id }" :aria-pressed="selectedConditionId === atom.id" @click="selectCondition(atom)">
+                <span class="atom-status" :class="`atom-status--${atom.status.toLowerCase().replaceAll(' ', '-')}`">{{ atom.status === 'Satisfied' ? '✓' : atom.status === 'Not satisfied' ? '!' : '–' }}</span>
+                <span class="eligibility-atom__description">{{ englishText(atom.description) || 'Condition description unavailable' }}</span>
+                <span class="eligibility-atom__id">{{ atom.id }} · {{ atom.status }}</span>
+              </button>
+            </div>
+            <p v-if="!conditionViewBranches.length" class="evidence-muted">Condition-level results are unavailable. {{ getViolationReason(selectedViolation) }}</p>
+            <div class="condition-logic"><strong>Decision Logic</strong><p>{{ displayLogic(selectedViolation.current_rule_logic_tree) }}</p></div>
+          </div>
+        </div>
+        <div class="panel preview-panel">
+          <div class="panel-header"><div class="panel-title"><ElIcon class="mr-1"><Document /></ElIcon> Medical Record · Original (Chinese)</div></div>
+          <p class="condition-location-message" :class="{ 'condition-location-message--attention': conditionLocationAttention }" role="status">{{ conditionLocationMessage }}</p>
+          <div class="virtual-scroller" ref="scrollerRef" @scroll="onScroll">
+            <div class="phantom" :style="{ height: `${totalHeight}px` }"></div>
+            <div class="render-area" :style="{ transform: `translateY(${visibleData.startOffset}px)` }">
+              <div v-for="line in visibleData.items" :key="line.index" :data-record-line="line.index" class="line-item" v-html="line.content"></div>
+            </div>
+          </div>
+        </div>
+      </div>
       <div v-else class="grid-layout">
         <div class="panel list-panel">
           <div class="panel-header">
@@ -949,6 +1052,8 @@ const decisionNarrative = (v: ViolationItem) => {
 </template>
 
 <style scoped>
+.condition-panel__body { padding: 16px; overflow: auto; }.condition-panel__body h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }.condition-decision { margin: 12px 0; color: #a73737; font-size: 13px; line-height: 1.5; }.condition-choice { width: 100%; border: 0; text-align: left; background: #fff; cursor: pointer; }.condition-choice:hover, .condition-choice--active { background: #edf6ff; }.condition-choice:focus-visible { outline: 2px solid #409eff; outline-offset: -2px; }.condition-location-message { margin: 0; padding: 10px 16px; color: #62768e; background: #f7f9fc; font-size: 13px; }.condition-record-layout .virtual-scroller { min-height: 480px; }
+.condition-policy { margin: 10px 0 0; color: #52677f; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }.condition-logic { margin-top: 16px; padding: 10px 12px; border-radius: 6px; background: #f5f7fa; color: #40556d; font-size: 13px; }.condition-logic p { margin: 6px 0 0; overflow-wrap: anywhere; }.condition-location-message--attention { color: #8b5811; background: #fff8e9; border-left: 3px solid #d99a2b; font-weight: 600; }
 .grid-layout { grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) !important; }
 .panel, .evidence-content { min-width: 0; }
 .violation-card { display: flex; flex-direction: column; width: 100%; text-align: left; border-left: 4px solid transparent; }
@@ -1376,4 +1481,79 @@ const decisionNarrative = (v: ViolationItem) => {
   text-align: center;
   color: #909399;
 }
+
+/* Audit evidence uses the RuleFlow workspace hierarchy in both entry modes. */
+.page-wrap { padding: 24px clamp(16px, 2vw, 32px) 40px; color: #0f172a; background: #f5f7fb; }
+.page-wrap--embedded { min-height: 0; padding: 0; background: transparent; }
+.page-header-card { padding: 8px 0 20px; background: transparent; border: 0; border-bottom: 1px solid #dfe5ef; border-radius: 0; box-shadow: none; }
+.title-row { min-height: 80px; margin: 0; }
+.title-left { gap: 18px; }
+.detail-header-icon { display: grid; flex: 0 0 48px; width: 48px; height: 48px; place-items: center; color: #1d4ed8; background: #eff6ff; border: 1px solid #d6e5fc; border-radius: 14px; }
+.detail-eyebrow { color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+.page-title { margin: 4px 0 0; color: #0f172a; font-size: 30px; font-weight: 650; line-height: 1.27; }
+.sub-info { gap: 8px; margin: 5px 0 0; padding: 0; color: #64748b; background: transparent; font-size: 13px; }
+.dot { color: #94a3b8; }
+.back-btn { min-height: 40px; padding: 0 14px; color: #475569; border-color: #cbd5e1; border-radius: 8px; }
+.grid-layout { grid-template-columns: minmax(300px, 38fr) minmax(0, 62fr) !important; gap: 24px; min-height: 600px; }
+.panel { border-color: #e2e8f0; border-radius: 12px; box-shadow: none; }
+.panel-header { height: auto; min-height: 56px; padding: 12px 18px; background: #fff; border-bottom-color: #e2e8f0; }
+.panel-title { color: #0f172a; font-size: 16px; font-weight: 600; line-height: 24px; }
+.panel-title .el-icon { color: #1d4ed8; }
+.panel-badge { min-width: 24px; height: 24px; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; font-size: 12px; }
+.list-content { padding: 10px; background: #fff; }
+.violation-card { margin: 0 0 6px; padding: 14px; background: #fff; border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 8px; box-shadow: none; transition: background .14s ease, border-color .14s ease; }
+.violation-card:hover { background: #f8fafc; border-color: #e2e8f0; transform: none; box-shadow: none; }
+.violation-card.active { background: #eff6ff; border-color: #bfdbfe; border-left-color: #2563eb; box-shadow: none; }
+.rule-title { color: #0f172a; font-size: 14px; line-height: 21px; }
+.list-category, .list-reason { color: #64748b; }
+.list-status, .status-label, .branch-status { border-radius: 6px; }
+.list-status--violation, .status-violation, .branch-status--not-met { color: #b91c1c; background: #fef2f2; }
+.list-status--needs-review, .status-review, .branch-status--needs-review { color: #92400e; background: #fffbeb; }
+.list-status--compliant, .branch-status--eligible { color: #15803d; background: #f0fdf4; }
+.condition-panel__body { padding: 18px; }
+.condition-panel__body h2 { color: #0f172a; font-size: 19px; line-height: 28px; font-weight: 600; }
+.condition-policy { margin-top: 10px; padding: 12px 14px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 14px; line-height: 22px; }
+.condition-decision { padding: 11px 14px; color: #991b1b; background: #fef2f2; border-left: 3px solid #dc2626; border-radius: 6px; font-size: 14px; line-height: 22px; }
+.condition-decision--review { color: #92400e; background: #fffbeb; border-left-color: #d97706; }
+.eligibility-branch { margin-top: 14px; border-color: #e2e8f0; border-radius: 9px; }
+.eligibility-branch__heading { min-height: 42px; padding: 10px 12px; color: #334155; background: #f8fafc; font-size: 13px; }
+.eligibility-atom { gap: 10px; padding: 11px 12px; color: #334155; font-size: 13px; line-height: 20px; }
+.condition-choice { border-left: 3px solid transparent; }
+.condition-choice:hover { background: #f8fafc; }
+.condition-choice--active, .condition-choice--active:hover { background: #eff6ff; border-left-color: #2563eb; }
+.condition-choice:focus-visible, .violation-card:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.atom-status { width: 21px; height: 21px; line-height: 21px; border-radius: 6px; background: #f1f5f9; }
+.atom-status--satisfied { color: #15803d; background: #f0fdf4; }
+.atom-status--not-satisfied { color: #b91c1c; background: #fef2f2; }
+.atom-status--needs-review { color: #92400e; background: #fffbeb; }
+.eligibility-atom__id { color: #64748b; }
+.condition-logic { margin-top: 18px; padding: 14px; color: #3730a3; background: #f5f3ff; border: 1px solid #e4dffb; border-radius: 8px; }
+.condition-logic p { margin-top: 6px; color: #3730a3; line-height: 22px; }
+.condition-location-message { padding: 11px 18px; color: #475569; background: #f8fafc; border-bottom: 1px solid #e2e8f0; font-size: 13px; line-height: 20px; }
+.condition-location-message--attention { color: #92400e; background: #fffbeb; border-left-color: #d97706; }
+.virtual-scroller { color: #334155; background: #fff; font-size: 14px; }
+.render-area { padding: 12px 18px; }
+.line-item { border-radius: 3px; }
+.render-area :deep(mark.hl) { padding: 1px 2px; color: #78350f; background: #fef08a; border-radius: 3px; box-shadow: 0 0 0 1px #facc15; font-weight: 600; }
+.evidence-content { padding: 20px; }
+.finding-header h2 { color: #0f172a; font-size: 20px; line-height: 28px; }
+.finding-category { color: #64748b; }
+.decision-summary { padding: 12px 14px; color: #334155; background: #fef2f2; border-left-color: #dc2626; border-radius: 6px; line-height: 22px; }
+.decision-summary--review { background: #fffbeb; border-left-color: #d97706; }
+.finding-metrics { border-color: #e2e8f0; border-radius: 8px; }
+.metric-item { padding: 12px 16px; color: #64748b; border-right-color: #e2e8f0; }
+.metric-item strong { color: #0f172a; font-size: 18px; }
+.evidence-table-wrap, .evidence-record { border-color: #e2e8f0; border-radius: 9px; background: #fff; }
+.evidence-table-head { padding: 10px 12px; color: #475569; background: #f8fafc; }
+.evidence-table th, .evidence-table td { padding: 10px 12px; border-top-color: #e2e8f0; line-height: 20px; }
+.evidence-table th { color: #64748b; background: #f8fafc; }
+.evidence-value strong, .evidence-record__text { color: #334155; }
+.evidence-record__source { color: #1d4ed8; font-size: 12px; }
+.evidence-record__text { font-size: 14px; line-height: 22px; }
+.evidence-excerpt, .original-text { color: #334155; line-height: 22px; }
+.policy-details, .logic-details { border-color: #e2e8f0; }
+.policy-details summary, .logic-details summary { color: #1d4ed8; }
+@media (max-width: 1024px) { .grid-layout { grid-template-columns: minmax(0, 1fr) !important; height: auto !important; } }
+@media (max-width: 640px) { .page-title { font-size: 24px; } .title-row { align-items: flex-start; flex-wrap: wrap; gap: 12px; } .sub-info { flex-wrap: wrap; } .panel-header { padding: 12px 14px; } .condition-panel__body, .evidence-content { padding: 14px; } }
+@media (prefers-reduced-motion: reduce) { .violation-card { transition: none; } }
 </style>

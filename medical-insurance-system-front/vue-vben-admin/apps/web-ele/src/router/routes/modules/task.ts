@@ -9,8 +9,8 @@ const task: RouteRecordRaw = {
   name: 'ExecuteCenter',
   component: BasicLayout,
   meta: {
-    title: 'Rule Execution',
-    icon: 'mdi:clipboard-text-outline',
+    title: 'Task Execution',
+    icon: 'lucide:clipboard-check',
     order: 20,
     hideChildrenInMenu: true,
   },
@@ -32,8 +32,8 @@ const task: RouteRecordRaw = {
           name: 'ExecuteRun',
           component: () => import('#/views/task/RuleExecutionWorkbench.vue'),
           meta: {
-            title: 'Rule Execution',
-            icon: 'mdi:play-circle-outline',
+            title: 'Task Execution',
+            icon: 'lucide:clipboard-check',
             keepAlive: false, //
           },
         },

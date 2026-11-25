@@ -203,9 +203,35 @@ class CompiledRuntimeTests(unittest.TestCase):
 
     def test_quoted_llm_evidence_is_verified(self):
         answer = {'status': 'satisfied', 'quote': 'invented', 'source_path': '入院记录.现病史'}
-        response = mock.Mock()
-        response.json.return_value = {'choices': [{'message': {'content': json.dumps(answer)}}]}
-        with mock.patch.object(compiled_runtime.requests, 'post', return_value=response):
+        client = mock.Mock()
+        client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(answer)))],
+        )
+        with mock.patch('rules.services.agenta_service.AgentAService._create_client', return_value=(client, 'model')):
             result = compiled_runtime.llm_evidence([{'path': '入院记录.现病史', 'text': 'actual'}], 'Question?')
         self.assertTrue(result['insufficient_evidence'])
         self.assertEqual(result['evidence'], [])
+        client.close.assert_called_once()
+
+    def test_llm_evidence_uses_compilation_client_and_validates_quote(self):
+        answer = {'status': 'unsatisfied', 'quote': 'Prior treatment', 'source_path': '入院记录.既往史', 'reason': 'Prior treatment recorded.'}
+        client = mock.Mock()
+        client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(answer)))],
+        )
+        with mock.patch('rules.services.agenta_service.AgentAService._create_client', return_value=(client, 'configured-model')):
+            result = compiled_runtime.llm_evidence([{'path': '入院记录.既往史', 'text': 'Prior treatment recorded.'}], 'Question?')
+        self.assertFalse(result['value'])
+        self.assertFalse(result['insufficient_evidence'])
+        self.assertEqual(result['evidence'][0]['text'], 'Prior treatment')
+        self.assertEqual(client.chat.completions.create.call_args.kwargs['model'], 'configured-model')
+        client.close.assert_called_once()
+
+    def test_llm_evidence_failure_needs_review(self):
+        client = mock.Mock()
+        client.chat.completions.create.side_effect = RuntimeError('service unavailable')
+        with mock.patch('rules.services.agenta_service.AgentAService._create_client', return_value=(client, 'model')):
+            result = compiled_runtime.llm_evidence([{'path': 'synthetic.field', 'text': 'synthetic'}], 'Question?')
+        self.assertTrue(result['insufficient_evidence'])
+        self.assertEqual(result['evidence'], [])
+        client.close.assert_called_once()

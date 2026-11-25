@@ -2,6 +2,7 @@ import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+from django.db.models.deletion import ProtectedError
 from django_filters import rest_framework as django_filters
 from rest_framework import filters as drf_filters
 from rest_framework import status, viewsets
@@ -159,6 +160,20 @@ class RuleViewSet(viewsets.ModelViewSet):
         # Temporary management mode: expose every rule to both the Rule
         # Library and the Compilation workspace, rather than demo whitelists.
         return Rule.objects.all().order_by('id')
+
+    def destroy(self, request, *args, **kwargs):
+        try:
+            return super().destroy(request, *args, **kwargs)
+        except ProtectedError:
+            return Response(
+                {
+                    'detail': (
+                        'This rule cannot be deleted because existing audit results '
+                        'still reference it.'
+                    ),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
     @staticmethod
     def _agenta_error_response(exc):
