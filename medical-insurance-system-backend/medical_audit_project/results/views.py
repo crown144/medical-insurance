@@ -4,8 +4,8 @@ from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
-from .models import Result
-from .serializers import ResultSerializer
+from .models import Result, RuleExecutionFeedback
+from .serializers import ResultSerializer, RuleExecutionFeedbackSerializer
 from django.db.models import Min, Q
 from django.http import HttpResponse
 from urllib.parse import quote
@@ -32,6 +32,15 @@ class CluePagination(PageNumberPagination):
     page_size = 10
     page_size_query_param = 'page_size'
     max_page_size = 500
+
+
+class RuleFeedbackViewSet(viewsets.ModelViewSet):
+    """Minimal feedback queue for the RuleFlow demonstration."""
+
+    queryset = RuleExecutionFeedback.objects.select_related('rule', 'result').all()
+    serializer_class = RuleExecutionFeedbackSerializer
+    pagination_class = CluePagination
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
 
 
 def _parse_violation_item(value):

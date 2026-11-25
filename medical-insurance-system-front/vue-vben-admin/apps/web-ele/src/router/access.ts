@@ -1,6 +1,7 @@
 import type {
   ComponentRecordType,
   GenerateMenuAndRoutesOptions,
+  RouteRecordRaw,
 } from '@vben/types';
 
 import { generateAccessible } from '@vben/access';
@@ -11,6 +12,7 @@ import { ElMessage } from 'element-plus';
 import { getAllMenusApi } from '#/api';
 import { BasicLayout, IFrameView } from '#/layouts';
 import { $t } from '#/locales';
+import { isRouteVisibleForDemoRole } from '#/config/demo-role';
 
 const forbiddenComponent = () => import('#/views/_core/fallback/forbidden.vue');
 
@@ -24,6 +26,7 @@ async function generateAccess(options: GenerateMenuAndRoutesOptions) {
 
   return await generateAccessible(preferences.app.accessMode, {
     ...options,
+    routes: filterRoutesForDemoRole(options.routes),
     fetchMenuListAsync: async () => {
       ElMessage({
         duration: 1500,
@@ -36,6 +39,16 @@ async function generateAccess(options: GenerateMenuAndRoutesOptions) {
     // 如果 route.meta.menuVisibleWithForbidden = true
     layoutMap,
     pageMap,
+  });
+}
+
+function filterRoutesForDemoRole(routes: RouteRecordRaw[] = []): RouteRecordRaw[] {
+  return routes.flatMap<RouteRecordRaw>((route) => {
+    if (!isRouteVisibleForDemoRole(route.meta)) return [];
+    const children: RouteRecordRaw[] | undefined = route.children
+      ? filterRoutesForDemoRole(route.children)
+      : undefined;
+    return [{ ...route, ...(children ? { children } : {}) }];
   });
 }
 

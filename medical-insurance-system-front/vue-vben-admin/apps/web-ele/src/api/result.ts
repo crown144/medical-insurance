@@ -39,3 +39,19 @@ export const getViolationCluesApi = (params: any) => {
     params,
   });
 };
+
+export const createRuleExecutionFeedback = (data: {
+  result: number | string;
+  reviewer_decision: 'compliant' | 'needs_review' | 'violation';
+  feedback_type: string;
+  note?: string;
+}) => baseRequestClient.post<any>('/rule-feedback/', data).then((response) => response.data);
+
+export const getRuleExecutionFeedback = (params?: any) =>
+  baseRequestClient.get<any>('/rule-feedback/', { params }).then((response) => response.data);
+
+export const updateRuleExecutionFeedback = (id: number | string, data: { status: string }) =>
+  baseRequestClient.request<any>(`/rule-feedback/${id}/`, {
+    data,
+    method: 'PATCH',
+  }).then((response) => response.data);

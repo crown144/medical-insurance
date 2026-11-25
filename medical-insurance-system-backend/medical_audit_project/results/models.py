@@ -28,3 +28,32 @@ class Highlight(models.Model):
     class Meta:
         verbose_name = "高亮信息"
         verbose_name_plural = verbose_name
+
+
+class RuleExecutionFeedback(models.Model):
+    """A lightweight clinician feedback record for one audited result."""
+
+    class ReviewerDecision(models.TextChoices):
+        COMPLIANT = 'compliant', 'Case is compliant'
+        VIOLATION = 'violation', 'Case is a violation'
+        NEEDS_REVIEW = 'needs_review', 'Needs review'
+
+    class Status(models.TextChoices):
+        NEW = 'new', 'New'
+        IN_PROGRESS = 'in_progress', 'In Progress'
+        RESOLVED = 'resolved', 'Resolved'
+
+    result = models.ForeignKey(Result, on_delete=models.CASCADE, related_name='feedback_items')
+    rule = models.ForeignKey(Rule, on_delete=models.PROTECT, related_name='execution_feedback_items')
+    hospitalization_id = models.CharField(max_length=100, db_index=True)
+    reviewer_decision = models.CharField(max_length=32, choices=ReviewerDecision.choices)
+    feedback_type = models.CharField(max_length=64, default='other')
+    note = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=32, choices=Status.choices, default=Status.NEW)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = '规则执行反馈'
+        verbose_name_plural = verbose_name

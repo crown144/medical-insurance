@@ -11,7 +11,8 @@ const task: RouteRecordRaw = {
   meta: {
     title: 'Task Execution',
     icon: 'lucide:clipboard-check',
-    order: 20,
+    order: 10,
+    demoRoles: ['hospital'],
     hideChildrenInMenu: true,
   },
   redirect: '/task/manage/execution',

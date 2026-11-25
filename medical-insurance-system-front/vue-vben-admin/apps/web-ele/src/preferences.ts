@@ -4,7 +4,7 @@ import { defineOverridesPreferences } from '@vben/preferences';
 export const overridesPreferences = defineOverridesPreferences({
   app: {
     defaultAvatar: '',
-    defaultHomePath: '/task/execution',
+    defaultHomePath: '/task/manage/execution',
     enableCheckUpdates: false,
     enablePreferences: false,
     layout: 'sidebar-nav',

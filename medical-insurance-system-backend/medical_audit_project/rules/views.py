@@ -2,7 +2,7 @@ import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from django.db.models.deletion import ProtectedError
+from django.db import transaction
 from django_filters import rest_framework as django_filters
 from rest_framework import filters as drf_filters
 from rest_framework import status, viewsets
@@ -13,7 +13,11 @@ from rest_framework.response import Response
 from .models import Rule
 from .serializers import RuleSerializer
 from .services import AgentAService
-from .services.readable_renderer import compiled_plan_from_code, render_readable_python
+from .services.readable_renderer import (
+    compiled_plan_from_code,
+    render_executable_python,
+    render_readable_python,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -61,7 +65,12 @@ def _serialize_generation_result(generated):
         'system_prompt': generated.system_prompt,
         'tool_schema': generated.tool_schema,
         'generated_code': generated.generated_code,
-        'generated_python': generated.generated_code,
+        # The underlying source and the displayed source have identical runtime
+        # semantics; the latter simply lays out the embedded plan as Python.
+        'generated_python': (
+            render_executable_python(compiled_plan)
+            if compiled_plan else generated.generated_code
+        ),
         'compiled_plan': compiled_plan,
         'readable_python': render_readable_python(compiled_plan) if compiled_plan else '',
         'validation': generated.validation,
@@ -162,18 +171,31 @@ class RuleViewSet(viewsets.ModelViewSet):
         return Rule.objects.all().order_by('id')
 
     def destroy(self, request, *args, **kwargs):
-        try:
-            return super().destroy(request, *args, **kwargs)
-        except ProtectedError:
-            return Response(
-                {
-                    'detail': (
-                        'This rule cannot be deleted because existing audit results '
-                        'still reference it.'
-                    ),
-                },
-                status=status.HTTP_409_CONFLICT,
-            )
+        """Delete a rule and its demo-only audit trail together.
+
+        Real deployments normally preserve this trail and disable the rule
+        instead. RuleFlow's demo needs repeatable rule editing, so a confirmed
+        delete also removes the results and reviewer feedback that reference
+        the rule.
+        """
+        from results.models import Result, RuleExecutionFeedback
+
+        instance = self.get_object()
+        with transaction.atomic():
+            result_count = Result.objects.filter(rule=instance).count()
+            feedback_count = RuleExecutionFeedback.objects.filter(rule=instance).count()
+            RuleExecutionFeedback.objects.filter(rule=instance).delete()
+            Result.objects.filter(rule=instance).delete()
+            self.perform_destroy(instance)
+
+        return Response(
+            {
+                'deleted_rule_id': str(instance.pk),
+                'deleted_results': result_count,
+                'deleted_feedback': feedback_count,
+            },
+            status=status.HTTP_200_OK,
+        )
 
     @staticmethod
     def _agenta_error_response(exc):

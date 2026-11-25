@@ -6,6 +6,7 @@ import type {
 } from '../../../api/model/ruleImportModel';
 
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import { Download, FileSearch, FileText, History, RotateCw, Upload } from '@vben/icons';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -22,6 +23,7 @@ import {
   uploadRuleImportApi,
 } from '../../../api/ruleImport';
 import { getRuleNameEnglish } from '#/config/rule-type';
+import { generateRuleApi, getRuleList, updateRule } from '#/api/rule';
 
 const ALLOWED_EXTS = ['pdf', 'xlsx', 'xls'];
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -108,6 +110,9 @@ const POLICY_EXAMPLE = {
 };
 
 const activeTab = ref<'history' | 'upload'>('upload');
+const route = useRoute();
+const router = useRouter();
+const isHospitalUpload = computed(() => route.path.startsWith('/policy-upload'));
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const selectedFile = ref<File | null>(null);
@@ -126,6 +131,12 @@ const rulesPageSize = ref(10);
 const ruleTypeFilter = ref('');
 const selectedRules = ref<ExtractedRule[]>([]);
 const importing = ref(false);
+const compilationSummary = ref<null | {
+  total: number;
+  compiled: number;
+  failed: Array<{ name: string; message: string }>;
+}>(null);
+const hospitalCompiling = ref(false);
 const traceDialogVisible = ref(false);
 const traceRule = ref<ExtractedRule | null>(null);
 
@@ -393,7 +404,9 @@ async function handleConfirmImport(selectAll: boolean) {
     return;
   }
   importing.value = true;
+  compilationSummary.value = null;
   try {
+    const selectedBeforeImport = [...selectedRules.value];
     const payload = selectAll
       ? { select_all: true }
       : { rule_ids: selectedRules.value.map((r) => r.id) };
@@ -407,12 +420,77 @@ async function handleConfirmImport(selectAll: boolean) {
     currentTask.value = res.task;
     await loadRules();
     await loadHistory();
+    if (isHospitalUpload.value) {
+      hospitalCompiling.value = true;
+      try {
+        await compileImportedRules(res.rule_ids || [], selectedBeforeImport);
+      } finally {
+        hospitalCompiling.value = false;
+      }
+    }
   } catch (error: any) {
     const msg = error?.response?.data?.error || error?.message || 'Import failed';
     ElMessage.error(msg);
   } finally {
     importing.value = false;
   }
+}
+
+async function compileImportedRules(importedRuleIds: string[], selected: ExtractedRule[]) {
+  const selectedIds = new Set(selected.map((item) => item.id));
+  const selectedImported = rules.value.filter((item) => selectedIds.has(item.id) && item.is_imported);
+  const ruleIds = new Set([
+    ...importedRuleIds.map(String),
+    ...selectedImported.map((item) => String(item.imported_rule_id || '')).filter(Boolean),
+  ]);
+  if (!ruleIds.size) {
+    compilationSummary.value = { total: 0, compiled: 0, failed: [] };
+    return;
+  }
+  let raw: any;
+  try {
+    raw = await getRuleList({ paginate: 'false', ordering: 'id' });
+  } catch (error: any) {
+    compilationSummary.value = {
+      total: ruleIds.size,
+      compiled: 0,
+      failed: [{ name: 'Audit library', message: error?.message || 'The new rules could not be loaded for compilation.' }],
+    };
+    return;
+  }
+  const library = raw?.results || (Array.isArray(raw) ? raw : []);
+  const imported = library.filter((item: any) => ruleIds.has(String(item.ruleId || item.rule_id || '')));
+  const failed: Array<{ name: string; message: string }> = [];
+  let compiled = 0;
+  compilationSummary.value = { total: imported.length, compiled, failed: [] };
+  for (const rule of imported) {
+    const name = getRuleNameEnglish(rule.drugName || rule.drug_name || '') || rule.drugName || rule.drug_name || 'Unnamed rule';
+    try {
+      const result = await generateRuleApi(rule.id);
+      if (!result?.generated_code?.trim() || result.validation?.valid === false || result.binding_validation?.valid === false) {
+        throw new Error(result?.validation?.errors?.join('; ') || result?.binding_validation?.errors?.join('; ') || 'Compilation needs rule-engineer review.');
+      }
+      await updateRule(rule.id, {
+        drug_name: rule.drugName || rule.drug_name,
+        ruleId: rule.ruleId || rule.rule_id,
+        type: rule.type,
+        description: rule.description,
+        logicExpression: result.logical_expression,
+        enabled: true,
+        rule_code: result.generated_code,
+      }, { compileScope: true });
+      compiled += 1;
+    } catch (error: any) {
+      failed.push({ name, message: error?.message || 'Compilation needs rule-engineer review.' });
+    }
+    compilationSummary.value = { total: imported.length, compiled, failed: [...failed] };
+  }
+  compilationSummary.value = { total: imported.length, compiled, failed };
+  ElMessage.success(`${compiled} rule${compiled === 1 ? '' : 's'} added to the audit library.`);
+}
+
+function returnToTaskExecution() {
+  void router.push('/task/manage/execution');
 }
 
 async function handleDownload(taskId: number) {
@@ -563,15 +641,15 @@ onUnmounted(() => {
       <header class="page-title">
         <span class="page-title__icon" aria-hidden="true"><FileSearch :size="24" :stroke-width="1.75" /></span>
         <div class="title-copy">
-          <div class="page-title__eyebrow">RULEFLOW / DISCOVERY</div>
-          <h1 class="title-main">Rule Discovery</h1>
-          <p class="title-sub">Turn policy documents into reviewable, traceable rules.</p>
+          <div class="page-title__eyebrow">RULEFLOW / {{ isHospitalUpload ? 'POLICY INTAKE' : 'DISCOVERY' }}</div>
+          <h1 class="title-main">{{ isHospitalUpload ? 'Policy Upload' : 'Rule Discovery' }}</h1>
+          <p class="title-sub">{{ isHospitalUpload ? 'Upload policy documents and add suitable rules to the audit library.' : 'Turn policy documents into reviewable, traceable rules.' }}</p>
         </div>
         <el-button class="header-action" @click="handleDownloadExample"><Download :size="16" aria-hidden="true" />Download Policy Example</el-button>
       </header>
 
       <el-tabs v-model="activeTab" class="main-tabs">
-        <el-tab-pane label="Upload & Convert" name="upload">
+        <el-tab-pane :label="isHospitalUpload ? 'Upload Policy' : 'Upload & Convert'" name="upload">
           <div class="upload-panel">
             <div class="upload-panel__heading"><span class="section-icon"><FileText :size="18" aria-hidden="true" /></span><div><strong>Policy Document</strong><p>Upload a policy file to extract rules and inspect their source.</p></div></div>
             <div class="upload-box" role="button" tabindex="0" aria-label="Choose a policy document" @click="triggerFileSelect" @keydown.enter.prevent="triggerFileSelect" @keydown.space.prevent="triggerFileSelect">
@@ -615,7 +693,7 @@ onUnmounted(() => {
                 :disabled="polling"
                 @click="handleSubmit"
               >
-                <Upload v-if="!submitting" :size="16" aria-hidden="true" />{{ submitting ? 'Submitting...' : 'Start Conversion' }}
+                <Upload v-if="!submitting" :size="16" aria-hidden="true" />{{ submitting ? 'Submitting...' : isHospitalUpload ? 'Discover Rules' : 'Start Conversion' }}
               </el-button>
             </div>
           </div>
@@ -694,7 +772,7 @@ onUnmounted(() => {
                   :disabled="!canImport || selectedRules.length === 0"
                   @click="handleConfirmImport(false)"
                 >
-                  Import Selected ({{ selectedRules.length }})
+                  {{ isHospitalUpload ? `Import and Compile Selected (${selectedRules.length})` : `Import Selected (${selectedRules.length})` }}
                 </el-button>
                 <el-button
                   size="small"
@@ -703,7 +781,7 @@ onUnmounted(() => {
                   :disabled="!canImport"
                   @click="handleConfirmImport(true)"
                 >
-                  Import All
+                  {{ isHospitalUpload ? 'Import and Compile All' : 'Import All' }}
                 </el-button>
               </div>
             </div>
@@ -776,6 +854,12 @@ onUnmounted(() => {
             </div>
           </div>
 
+          <section v-if="isHospitalUpload && compilationSummary" class="hospital-compilation-summary">
+            <div><span class="section-icon"><FileSearch :size="18" aria-hidden="true" /></span><div><strong>Audit Library Update</strong><p v-if="hospitalCompiling">Compiling rules: {{ compilationSummary.compiled }} of {{ compilationSummary.total }} completed.</p><p v-else-if="compilationSummary.total">{{ compilationSummary.compiled }} of {{ compilationSummary.total }} new rules are ready for Task Execution.</p><p v-else>No new rules were added; the selected rules are already in the audit library.</p></div></div>
+            <el-alert v-if="compilationSummary.failed.length" type="warning" :closable="false" show-icon title="Some rules need Rule Engineer review"><ul><li v-for="item in compilationSummary.failed" :key="item.name"><strong>{{ item.name }}:</strong> {{ item.message }}</li></ul></el-alert>
+            <el-button type="primary" :disabled="hospitalCompiling" @click="returnToTaskExecution">Return to Task Execution</el-button>
+          </section>
+
           <el-empty
             v-if="!currentTask"
             description="Upload a file and start the conversion process"
@@ -783,7 +867,7 @@ onUnmounted(() => {
           />
         </el-tab-pane>
 
-        <el-tab-pane label="Conversion History" name="history">
+        <el-tab-pane :label="isHospitalUpload ? 'Recent Uploads' : 'Conversion History'" name="history">
           <div class="tab-header">
             <div class="tab-header__title"><span class="section-icon"><History :size="18" aria-hidden="true" /></span><div><div class="list-title">Conversion History</div><div class="tab-desc">Review previous tasks, revisit results and download outputs.</div></div></div>
             <el-button size="small" @click="loadHistory"><RotateCw :size="16" aria-hidden="true" />Refresh</el-button>

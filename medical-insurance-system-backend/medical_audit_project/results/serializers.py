@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 import json
-from .models import Result, Highlight
+from .models import Result, Highlight, RuleExecutionFeedback
 from rules.serializers import RuleSerializer # 确保从 rules app 导入
 from rules.services.readable_renderer import compiled_plan_from_code
 
@@ -87,3 +87,24 @@ class ResultSerializer(serializers.ModelSerializer):
             'current_rule_logic_tree',
             'audit_evidence',
         ]
+
+
+class RuleExecutionFeedbackSerializer(serializers.ModelSerializer):
+    rule = RuleSerializer(read_only=True)
+    hospitalization_id = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = RuleExecutionFeedback
+        fields = [
+            'id', 'result', 'rule', 'hospitalization_id', 'reviewer_decision',
+            'feedback_type', 'note', 'status', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['rule', 'hospitalization_id', 'created_at', 'updated_at']
+
+    def create(self, validated_data):
+        result = validated_data['result']
+        return RuleExecutionFeedback.objects.create(
+            **validated_data,
+            rule=result.rule,
+            hospitalization_id=result.hospitalization_id,
+        )

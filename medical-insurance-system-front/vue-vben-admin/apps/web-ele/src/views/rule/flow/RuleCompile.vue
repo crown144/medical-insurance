@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 
 import type { RuleGenerateResult } from '#/api/rule';
 
@@ -54,6 +55,8 @@ const SOURCE_LABELS: Record<string, string> = {
   收费报告: 'Charge Records',
 };
 
+const route = useRoute();
+
 const FIELD_LABELS: Record<string, string> = {
   现病史: 'History of Present Illness',
   既往史: 'Medical History',
@@ -83,6 +86,9 @@ const saving = ref(false);
 const deleting = ref(false);
 const testing = ref(false);
 const compiledReady = ref(false);
+const codeEditorVisible = ref(false);
+const codeDraft = ref('');
+const codeRequiresValidation = ref(false);
 const list = ref<RuleListItem[]>([]);
 const total = ref(0);
 const currentPage = ref(1);
@@ -94,6 +100,13 @@ const compilationSource = ref<'saved' | 'new' | null>(null);
 const openOutputSections = ref<string[]>([]);
 const sourceDialogVisible = ref(false);
 const selectedBinding = ref<Record<string, any> | null>(null);
+
+// The default view prioritizes the rule's readable Python logic.  As soon as
+// an engineer edits source, show the exact edited executable source instead.
+const displayedCode = computed(() => {
+  const readable = compilationResult.value?.readable_python?.trim();
+  return !codeRequiresValidation.value && readable ? readable : generatedCode.value;
+});
 
 const modified = ref(false);
 const revisionVisible = ref(false);
@@ -176,11 +189,12 @@ const viewBatchDetail = (row: typeof batchRows.value[number]) => {
   detailValidation.value = row.validation;
   const session = sessions.get(String(row.rule.id));
   if (row.status === 'Needs revision' && session) {
-    compilationResult.value = session.result; generatedCode.value = session.code;
+      compilationResult.value = session.result; generatedCode.value = session.code;
     workingDraft.value = session.draft; previousCompilation.value = session.previous;
-    modified.value = session.modified; compiledReady.value = session.ready;
+    modified.value = session.modified; compiledReady.value = session.ready; codeRequiresValidation.value = Boolean(session.codeRequiresValidation);
   } else {
-    compilationResult.value = clone(row.result); generatedCode.value = row.result.generated_code;
+      compilationResult.value = clone(row.result);
+      generatedCode.value = row.result.generated_python || row.result.generated_code;
     workingDraft.value = draftFromResult(row.result); previousCompilation.value = clone(row.result); compiledReady.value = true;
   }
   compileMode.value = 'single'; batchDetail.value = true;
@@ -215,6 +229,7 @@ const rememberSession = () => {
   if (selectedRuleId.value !== null) sessions.set(String(selectedRuleId.value), clone({
     result: compilationResult.value, code: generatedCode.value, draft: workingDraft.value,
     previous: previousCompilation.value, modified: modified.value, ready: compiledReady.value,
+    codeRequiresValidation: codeRequiresValidation.value,
   }));
 };
 const loadSaved = async (rule: RuleListItem, epoch: number) => {
@@ -222,10 +237,12 @@ const loadSaved = async (rule: RuleListItem, epoch: number) => {
   try {
     const result = await getSavedCompilation(rule.id);
     if (epoch !== selectionEpoch || !result) return;
-    compilationResult.value = result; generatedCode.value = result.generated_code;
+      compilationResult.value = result;
+      generatedCode.value = result.generated_python || result.generated_code;
     compilationSource.value = 'saved';
     workingDraft.value = draftFromResult(result); previousCompilation.value = clone(result);
     compiledReady.value = true;
+    codeRequiresValidation.value = false;
   } catch {
     if (epoch === selectionEpoch) ElMessage.warning('The saved compilation could not be loaded. You can compile the rule again.');
   }
@@ -273,8 +290,9 @@ const applyRevision = () => {
 const discardChanges = () => {
   if (!previousCompilation.value) return;
   const result = clone(previousCompilation.value);
-  compilationResult.value = result; generatedCode.value = result.generated_code;
-  workingDraft.value = draftFromResult(result); modified.value = false; compiledReady.value = true;
+    compilationResult.value = result;
+    generatedCode.value = result.generated_python || result.generated_code;
+  workingDraft.value = draftFromResult(result); modified.value = false; compiledReady.value = true; codeRequiresValidation.value = false;
   selectionEpoch++; rememberSession();
 };
 
@@ -302,7 +320,7 @@ const canSave = computed(() => {
     selectedRule.value &&
       compiledReady.value &&
       generatedCode.value.trim() &&
-      !saving.value && !compiling.value && !modified.value,
+      !saving.value && !compiling.value && !modified.value && !codeRequiresValidation.value && !codeEditorVisible.value,
   );
 });
 
@@ -318,6 +336,9 @@ const resetCompileState = () => {
   sourceDialogVisible.value = false;
   selectedBinding.value = null;
   compiledReady.value = false;
+  codeEditorVisible.value = false;
+  codeDraft.value = '';
+  codeRequiresValidation.value = false;
 };
 
 const displayIrr = computed(() => {
@@ -455,6 +476,25 @@ const ruleNameDisplay = (item: RuleListItem) =>
   item.drugNameEnglish ||
   'Translation unavailable';
 
+const openedFromFeedback = computed(() => Boolean(route.query.feedbackId));
+
+const selectRequestedRule = () => {
+  const requestedId = String(route.query.ruleId || '');
+  if (!requestedId || compileMode.value === 'batch') return;
+  const requestedRule = allRules.value.find((item) => String(item.id) === requestedId);
+  if (!requestedRule) return;
+  const page = Math.floor(allRules.value.findIndex((item) => item.id === requestedRule.id) / pageSize.value) + 1;
+  if (page !== currentPage.value) {
+    currentPage.value = page;
+    const start = (page - 1) * pageSize.value;
+    list.value = allRules.value.slice(start, start + pageSize.value);
+  }
+  if (selectedRuleId.value !== requestedRule.id) {
+    selectedRuleId.value = requestedRule.id;
+    resetCompileState();
+  }
+};
+
 const fetchData = async () => {
   rememberSession();
   loading.value = true;
@@ -482,6 +522,7 @@ const fetchData = async () => {
     }
 
     if (compileMode.value === 'batch') return;
+    selectRequestedRule();
     if (selectedRuleId.value !== null && !list.value.some((item) => item.id === selectedRuleId.value)) {
       selectedRuleId.value = null;
       resetCompileState();
@@ -530,7 +571,7 @@ const handleCompile = async () => {
       ? await recompileRuleDraft(ruleId, clone(workingDraft.value)) : await generateRuleApi(ruleId);
     if (epoch !== selectionEpoch) return;
     openOutputSections.value = [];
-    const nextCode = result?.generated_code || '';
+    const nextCode = result?.generated_python || result?.generated_code || '';
     if (!nextCode.trim()) {
       const validationError = result?.validation?.errors?.join('; ');
       ElMessage.error(validationError || 'The compilation result is empty');
@@ -540,7 +581,7 @@ const handleCompile = async () => {
     compilationSource.value = 'new';
     generatedCode.value = nextCode;
     workingDraft.value = draftFromResult(result); previousCompilation.value = clone(result);
-    modified.value = false; compiledReady.value = true; rememberSession();
+    modified.value = false; compiledReady.value = true; codeRequiresValidation.value = false; rememberSession();
     if (batchDetail.value) detailValidation.value = 'Not validated';
     ElMessage.success('Rule compiled successfully');
   } catch (error) {
@@ -561,6 +602,10 @@ const handleValidate = async () => {
   try {
     const validation = await validateRuleCodeApi(generatedCode.value);
     const valid = Boolean(validation?.valid);
+    if (valid) {
+      codeRequiresValidation.value = false;
+      rememberSession();
+    }
     if (batchDetail.value) detailValidation.value = valid ? 'Valid' : 'Invalid';
     const message = valid
       ? 'The generated program is valid.'
@@ -574,6 +619,36 @@ const handleValidate = async () => {
   } finally {
     testing.value = false;
   }
+};
+
+const openCodeEditor = () => {
+  if (!generatedCode.value.trim()) return;
+  codeDraft.value = generatedCode.value;
+  codeEditorVisible.value = true;
+};
+
+const applyCodeEdit = () => {
+  const nextCode = codeDraft.value.trim();
+  if (!nextCode) {
+    ElMessage.warning('Executable code cannot be empty.');
+    return;
+  }
+  generatedCode.value = nextCode;
+  if (compilationResult.value) {
+    // The readable view was derived from the previous plan.  Once source is
+    // edited, retain the exact edited Python rather than showing stale logic.
+    compilationResult.value = {
+      ...compilationResult.value,
+      generated_code: nextCode,
+      generated_python: nextCode,
+      readable_python: '',
+    };
+  }
+  compiledReady.value = true;
+  codeRequiresValidation.value = true;
+  codeEditorVisible.value = false;
+  rememberSession();
+  ElMessage.info('Code updated. Validate the program before saving it.');
 };
 
 const handleSave = async () => {
@@ -677,6 +752,16 @@ onMounted(fetchData);
         <p class="title-sub">Turn policy constraints into inspectable execution logic.</p>
       </div>
     </header>
+
+    <el-alert
+      v-if="openedFromFeedback"
+      class="feedback-context"
+      type="info"
+      :closable="false"
+      show-icon
+      title="Opened from Rule Feedback"
+      description="Review the clinician's observation, revise the structured rule if needed, then recompile and save the executable rule."
+    />
 
     <el-radio-group v-model="compileMode" class="compile-mode" @change="changeCompileMode">
       <el-radio-button value="single">Single Rule</el-radio-button>
@@ -819,6 +904,7 @@ onMounted(fetchData);
           </section>
 
           <div v-if="modified" class="revision-status revision-status--modified"><TriangleAlert :size="16" aria-hidden="true" />Modified · Recompile required <el-button link type="primary" @click="discardChanges">Discard changes</el-button></div>
+          <div v-else-if="codeRequiresValidation" class="revision-status revision-status--modified"><TriangleAlert :size="16" aria-hidden="true" />Code edited · Validate before saving</div>
           <div class="toolbar">
             <div class="toolbar__primary"><el-button
               type="primary"
@@ -839,7 +925,15 @@ onMounted(fetchData);
               <PencilLine :size="16" aria-hidden="true" />Request Revision
             </el-button>
             <el-button
-              :disabled="!generatedCode.trim() || modified || compiling"
+              plain
+              :disabled="!generatedCode.trim() || compiling || saving"
+              @click="codeEditorVisible ? applyCodeEdit() : openCodeEditor()"
+            >
+              <PencilLine :size="16" aria-hidden="true" />{{ codeEditorVisible ? 'Apply Changes' : 'Edit Code' }}
+            </el-button>
+            <el-button v-if="codeEditorVisible" plain @click="codeEditorVisible = false">Cancel Edit</el-button>
+            <el-button
+              :disabled="!generatedCode.trim() || modified || compiling || codeEditorVisible"
               :loading="testing"
               @click="handleValidate"
             >
@@ -968,13 +1062,13 @@ onMounted(fetchData);
             <div class="section-heading">
               <div class="section-title">
                 <CodeXml :size="18" aria-hidden="true" />
-                {{ modified ? 'Previous compilation · Executable Logic Preview' : 'Executable Logic Preview' }}
+                  Python Logic
               </div>
-              <span class="section-hint">READABLE PYTHON</span>
+                <span class="section-hint">READABLE PYTHON</span>
             </div>
-            <div class="preview-note">A readable explanation generated from the execution plan. Conceptual helpers are not standalone executable code.</div>
-            <div class="code-box">
-              <pre>{{ compilationResult?.readable_python || (generatedCode ? 'A readable preview is not available for this program.' : 'Select a rule and click "Compile Rule" to generate a preview') }}</pre>
+            <div class="code-box" :class="{ 'code-box--editing': codeEditorVisible }">
+              <el-input v-if="codeEditorVisible" v-model="codeDraft" class="code-editor-input" type="textarea" spellcheck="false" />
+                <pre v-else>{{ displayedCode || 'Select a rule and click "Compile Rule" to generate Python logic.' }}</pre>
             </div>
             <el-collapse v-if="compilationResult?.compiled_plan" v-model="openOutputSections" class="plan-collapse">
               <el-collapse-item title="Execution Plan" name="plan">
@@ -1001,6 +1095,9 @@ onMounted(fetchData);
 .revision-context strong { display: block; margin-top: 6px; }.revision-context p { margin: 4px 0; }
 .revision-error { margin-top: 12px; }
 .revision-help { color: #64758a; line-height: 1.5; }.revision-submit { margin-top: 12px; }
+.code-editor-input { display:block; height:100%; }
+.code-editor-input :deep(.el-textarea), .code-editor-input :deep(textarea) { height:100%; }
+.code-editor-input :deep(textarea) { min-height:360px; padding:20px; color:#dce6f3; background:#111c30; border:0; border-radius:0; font-family:'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size:13px; line-height:22px; resize:vertical; }
 .revision-operations { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .revision-diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .revision-diff pre { padding: 10px; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f7fb; font-size: 12px; }
@@ -1013,6 +1110,10 @@ onMounted(fetchData);
   min-height: calc(100vh - 120px);
   padding: 18px;
   background: #f5f7fb;
+}
+
+.feedback-context {
+  margin: -4px 0 0;
 }
 
 .page-title {

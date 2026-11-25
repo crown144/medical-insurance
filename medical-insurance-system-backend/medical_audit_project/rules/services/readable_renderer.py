@@ -24,6 +24,28 @@ def compiled_plan_from_code(code: str) -> dict[str, Any]:
     return plan
 
 
+def render_executable_python(compiled_plan: dict[str, Any]) -> str:
+    """Render the actual executable entrypoint with a readable plan literal.
+
+    Unlike ``render_readable_python``, this output can be validated, saved and
+    run.  The literal remains the second argument of ``execute_compiled_plan``
+    so it can also be parsed back into the execution plan.
+    """
+    plan_literal = pformat(compiled_plan, width=88, sort_dicts=False)
+    plan_lines = ['            ' + line for line in plan_literal.splitlines()]
+    code = '\n'.join([
+        'def execute_rule(ctx):',
+        '    return submit_result(',
+        '        **execute_compiled_plan(',
+        '            ctx,',
+        *plan_lines,
+        '        )',
+        '    )',
+    ])
+    ast.parse(code)
+    return code
+
+
 def render_readable_python(compiled_plan: dict[str, Any]) -> str:
     """Render a Python-syntax preview; conceptual helpers are not executable APIs.
 
@@ -32,12 +54,7 @@ def render_readable_python(compiled_plan: dict[str, Any]) -> str:
     """
     bindings = {item['atomic_constraint_id']: item for item in compiled_plan['constraints']}
     names = {atom_id: f'check_atom_{index}' for index, atom_id in enumerate(bindings, 1)}
-    lines = [
-        '# Executable logic preview (conceptual helpers; not a standalone program).',
-        '# The execution plan controls short-circuiting and evidence handling.',
-        '',
-        'def execute_rule_preview(ctx):',
-    ]
+    lines = ['def execute_rule(ctx):']
 
     def literal(value: Any, indent: str) -> None:
         parts = pformat(value, width=68, sort_dicts=False).splitlines()

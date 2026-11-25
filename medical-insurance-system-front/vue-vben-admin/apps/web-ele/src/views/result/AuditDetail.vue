@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 
 import { ArrowLeft, ClipboardCheck, FileText as Document, TriangleAlert as Warning } from '@vben/icons';
 import axios from 'axios';
-import { ElButton, ElEmpty, ElIcon } from 'element-plus';
+import { ElButton, ElEmpty, ElIcon, ElMessage } from 'element-plus';
 
 import {
   getRuleDescriptionEnglish,
@@ -12,6 +12,8 @@ import {
   getRuleTypeLabel,
   getViolationReasonEnglish,
 } from '../../config/rule-type';
+import { createRuleExecutionFeedback } from '#/api/result';
+import { demoRole } from '#/config/demo-role';
 
 const props = withDefaults(defineProps<{
   embedded?: boolean;
@@ -85,6 +87,12 @@ const taskId = ref<string>('');
 const hospitalizationId = ref<string>('');
 const allViolationsInCase = ref<ViolationItem[]>([]);
 const selectedViolation = ref<null | ViolationItem>(null);
+const feedbackVisible = ref(false);
+const feedbackSubmitting = ref(false);
+const feedbackVerdict = ref<null | 'correct' | 'wrong'>(null);
+const feedbackForm = ref({
+  note: '',
+});
 
 // 🟢 性能优化：存纯文本行，而非大对象
 const jsonLines = shallowRef<string[]>([]);
@@ -421,6 +429,48 @@ watch(() => props.initialResultId, (requestedId) => {
 });
 
 const goBack = () => props.embedded ? emit('close') : window.history.back();
+
+const showReviewerFeedback = computed(() => demoRole.value === 'hospital');
+
+const openFeedback = () => {
+  feedbackVerdict.value = null;
+  feedbackForm.value = { note: '' };
+  feedbackVisible.value = true;
+};
+
+const submitFeedback = async () => {
+  const selected = selectedViolation.value;
+  if (!selected) return;
+  if (!feedbackVerdict.value) {
+    ElMessage.warning('Please confirm whether the assessment is correct or wrong.');
+    return;
+  }
+  if (feedbackVerdict.value === 'wrong' && !feedbackForm.value.note.trim()) {
+    ElMessage.warning('Please describe why the assessment is wrong.');
+    return;
+  }
+  feedbackSubmitting.value = true;
+  try {
+    await createRuleExecutionFeedback({
+      result: selected.id,
+      reviewer_decision: feedbackVerdict.value === 'wrong'
+        ? 'compliant'
+        : decisionStatus(selected) === 'Needs review'
+          ? 'needs_review'
+          : decisionStatus(selected) === 'Compliant'
+            ? 'compliant'
+            : 'violation',
+      feedback_type: feedbackVerdict.value === 'correct' ? 'assessment_confirmed' : 'assessment_incorrect',
+      note: feedbackForm.value.note.trim(),
+    });
+    feedbackVisible.value = false;
+    ElMessage.success('Feedback submitted to the Rule Engineering team.');
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.detail || 'Unable to submit feedback.');
+  } finally {
+    feedbackSubmitting.value = false;
+  }
+};
 
 const formatRuleType = (t?: string) => getRuleTypeLabel(t) || t || 'Rule';
 const isRestrictedMedication = (v?: ViolationItem | null) =>
@@ -910,6 +960,9 @@ const decisionNarrative = (v: ViolationItem) => {
               <div v-for="line in visibleData.items" :key="line.index" :data-record-line="line.index" class="line-item" v-html="line.content"></div>
             </div>
           </div>
+          <div v-if="showReviewerFeedback" class="record-feedback-action">
+            <ElButton type="primary" @click="openFeedback">Provide feedback</ElButton>
+          </div>
         </div>
       </div>
       <div v-else class="grid-layout">
@@ -961,6 +1014,10 @@ const decisionNarrative = (v: ViolationItem) => {
                 <strong>{{ decisionStatus(selectedViolation) === 'Violation' ? 'Violation detected' : decisionStatus(selectedViolation) }}</strong>
                 <p>{{ decisionNarrative(selectedViolation) }}</p>
                 <ElButton v-if="unmatchedDiagnosisCondition && diagnosisLocation(unmatchedDiagnosisCondition)" link type="primary" @click="viewDiagnosisRecords(unmatchedDiagnosisCondition)">View diagnosis records</ElButton>
+              </div>
+              <div v-if="showReviewerFeedback" class="reviewer-feedback-callout">
+                <div><strong>Is this assessment correct?</strong><span>Submit clinical feedback when the policy or medical evidence needs review.</span></div>
+                <ElButton type="primary" plain @click="openFeedback">Provide feedback</ElButton>
               </div>
             </section>
 
@@ -1048,6 +1105,17 @@ const decisionNarrative = (v: ViolationItem) => {
         </div>
       </div>
     </div>
+    <el-dialog v-model="feedbackVisible" title="Provide audit feedback" width="520px" destroy-on-close>
+      <p class="feedback-dialog-copy">Is this violation result correct?</p>
+      <div class="feedback-verdict-actions">
+        <el-button :type="feedbackVerdict === 'correct' ? 'primary' : 'default'" @click="feedbackVerdict = 'correct'">Correct</el-button>
+        <el-button :type="feedbackVerdict === 'wrong' ? 'danger' : 'default'" @click="feedbackVerdict = 'wrong'">Wrong</el-button>
+      </div>
+      <el-form v-if="feedbackVerdict === 'wrong'" label-position="top">
+        <el-form-item label="Why is the assessment wrong?" required><el-input v-model="feedbackForm.note" type="textarea" :rows="4" placeholder="Describe the incorrect evidence interpretation or policy condition." /></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="feedbackVisible = false">Cancel</el-button><el-button type="primary" :loading="feedbackSubmitting" @click="submitFeedback">Submit feedback</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1058,6 +1126,12 @@ const decisionNarrative = (v: ViolationItem) => {
 .panel, .evidence-content { min-width: 0; }
 .violation-card { display: flex; flex-direction: column; width: 100%; text-align: left; border-left: 4px solid transparent; }
 .violation-card.active { border-left-color: #409eff; }
+.reviewer-feedback-callout { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:16px; padding:12px 14px; border:1px solid #bfdbfe; border-radius:8px; background:#eff6ff; }
+.reviewer-feedback-callout strong, .reviewer-feedback-callout span { display:block; }.reviewer-feedback-callout span { margin-top:3px; color:#58708d; font-size:13px; line-height:1.45; }
+.condition-record-layout .preview-panel { position:relative; }
+.record-feedback-action { position:absolute; right:20px; bottom:20px; z-index:2; }
+.feedback-dialog-copy { margin:0 0 18px; color:#64748b; line-height:1.55; }
+.feedback-verdict-actions { display:flex; gap:10px; margin:0 0 18px; }.feedback-verdict-actions .el-button { min-width:120px; }
 .violation-card:focus-visible { outline: 3px solid #409eff; outline-offset: 2px; }
 .list-category { margin-top: 5px; color: #667b95; font-size: 12px; }
 .list-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }

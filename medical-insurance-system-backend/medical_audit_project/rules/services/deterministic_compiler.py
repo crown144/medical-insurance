@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
+from pprint import pformat
 from typing import Any
 
 
@@ -90,7 +91,20 @@ def compile_rule(
     plan = {'logic': logic_tree, 'applicability': applicability_binding, 'constraints': constraint_bindings}
     if atomic_constraints is not None:
         plan['atomic_constraints'] = atomic_constraints
-    code = 'def execute_rule(ctx):\n    return submit_result(**execute_compiled_plan(ctx, ' + repr(plan) + '))'
+    # Keep the compiled plan as a literal in the executable source: the runtime
+    # validates and executes this exact object.  Formatting it separately keeps
+    # the program inspectable and directly editable in Rule Compilation.
+    plan_literal = pformat(plan, width=88, sort_dicts=False)
+    plan_lines = ['            ' + line for line in plan_literal.splitlines()]
+    code = '\n'.join([
+        'def execute_rule(ctx):',
+        '    return submit_result(',
+        '        **execute_compiled_plan(',
+        '            ctx,',
+        *plan_lines,
+        '        )',
+        '    )',
+    ])
     validation = validate_generated_code(code)
     if not validation['valid']:
         raise ValueError('; '.join(validation['errors']))

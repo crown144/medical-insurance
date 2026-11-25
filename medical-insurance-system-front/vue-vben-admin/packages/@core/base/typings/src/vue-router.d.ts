@@ -3,6 +3,10 @@ import type { Router, RouteRecordRaw } from 'vue-router';
 
 interface RouteMeta {
   /**
+   * Demo-only route visibility used by RuleFlow's lightweight role switcher.
+   */
+  demoRoles?: Array<'engineer' | 'hospital'>;
+  /**
    * 激活图标（菜单/tab）
    */
   activeIcon?: string;

@@ -12,6 +12,7 @@ const legacyRuleCenter: RouteRecordRaw = {
     title: '',
     // icon: 'mdi:script-text-outline',
     hideInMenu: true,
+    demoRoles: ['engineer'],
   },
   redirect: '/rule/import/batch-convert',
   children: [
@@ -110,6 +111,7 @@ const ruleDiscovery: RouteRecordRaw = {
     title: 'Rule Discovery',
     icon: 'lucide:file-search',
     order: 10,
+    demoRoles: ['engineer'],
   },
   redirect: '/rule/import/batch-convert',
   children: [
@@ -133,6 +135,7 @@ const ruleCompilation: RouteRecordRaw = {
     title: 'Rule Compilation',
     icon: 'lucide:workflow',
     order: 11,
+    demoRoles: ['engineer'],
   },
   redirect: '/rule/import/compile',
   children: [
@@ -146,6 +149,44 @@ const ruleCompilation: RouteRecordRaw = {
       },
     },
   ],
+};
+
+const policyUpload: RouteRecordRaw = {
+  path: '/policy-upload',
+  name: 'PolicyUploadMenu',
+  component: BasicLayout,
+  meta: {
+    title: 'Policy Upload',
+    icon: 'lucide:upload-cloud',
+    order: 11,
+    demoRoles: ['hospital'],
+  },
+  redirect: '/policy-upload/entry',
+  children: [{
+    path: 'entry',
+    name: 'PolicyUploadEntry',
+    component: () => import('#/views/rule/flow/RuleBatchConvert.vue'),
+    meta: { title: 'Policy Upload', hideInMenu: true, activePath: '/policy-upload', demoRoles: ['hospital'] },
+  }],
+};
+
+const ruleFeedback: RouteRecordRaw = {
+  path: '/rule-feedback',
+  name: 'RuleFeedbackMenu',
+  component: BasicLayout,
+  meta: {
+    title: 'Rule Feedback',
+    icon: 'lucide:message-square-text',
+    order: 12,
+    demoRoles: ['engineer'],
+  },
+  redirect: '/rule-feedback/entry',
+  children: [{
+    path: 'entry',
+    name: 'RuleFeedbackEntry',
+    component: () => import('#/views/rule/RuleFeedback.vue'),
+    meta: { title: 'Rule Feedback', hideInMenu: true, activePath: '/rule-feedback', demoRoles: ['engineer'] },
+  }],
 };
 
 const ruleLibrary: RouteRecordRaw = {
@@ -213,6 +254,8 @@ const routes: RouteRecordRaw[] = [
   legacyRuleCenter,
   ruleDiscovery,
   ruleCompilation,
+  policyUpload,
+  ruleFeedback,
   ruleLibrary,
 ];
 
