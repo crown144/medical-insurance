@@ -128,6 +128,28 @@ const batchBusy = ref(false);
 const batchDetail = ref(false);
 const detailValidation = ref('Not validated');
 const batchCategories = computed(() => [...new Set(allRules.value.map((item) => item.type))].filter(Boolean));
+/**
+ * Rule categories are shown as chips in the rule list. The tone separates
+ * the "usage" categories from the "billing" ones so a glance at the list
+ * tells the two families apart without reading every label.
+ */
+const RULE_TYPE_TONE: Record<string, string> = {
+  超限定用药: 'restricted',
+  超频次收费: 'frequency',
+  超标准收费: 'charge',
+  重复收费: 'duplicate',
+  过度医疗: 'overuse',
+  其他: 'neutral',
+};
+function ruleTypeTone(type?: null | string) {
+  if (!type) return 'neutral';
+  return RULE_TYPE_TONE[type] || 'neutral';
+}
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+const handlePageSizeChange = () => {
+  currentPage.value = 1;
+  void fetchData();
+};
 const batchSelectedRules = computed(() => allRules.value.filter((item) => batchSelection.value.includes(item.id)));
 const batchProcessed = computed(() => batchRows.value.filter((row) => ['Compiled', 'Failed', 'Needs revision'].includes(row.status)).length);
 const batchCompiled = computed(() => batchRows.value.filter((row) => row.status === 'Compiled').length);
@@ -345,6 +367,7 @@ const displayIrr = computed(() => {
   if (!selectedRule.value) return null;
   return {
     ruleCategory: getRuleTypeLabel(selectedRule.value.type) || 'Translation unavailable',
+    ruleCategoryTone: ruleTypeTone(selectedRule.value.type),
     constraintObject:
       getRuleNameEnglish(selectedRule.value.drugName) ||
       selectedRule.value.drugNameEnglish ||
@@ -747,7 +770,6 @@ onMounted(fetchData);
     <header class="page-title">
       <span class="page-title__icon" aria-hidden="true"><Workflow :size="24" :stroke-width="1.75" /></span>
       <div class="page-title__copy">
-        <div class="page-title__eyebrow">RULEFLOW / COMPILATION</div>
         <h1 class="title-main">Rule Compilation</h1>
         <p class="title-sub">Turn policy constraints into inspectable execution logic.</p>
       </div>
@@ -763,10 +785,15 @@ onMounted(fetchData);
       description="Review the clinician's observation, revise the structured rule if needed, then recompile and save the executable rule."
     />
 
-    <el-radio-group v-model="compileMode" class="compile-mode" @change="changeCompileMode">
-      <el-radio-button value="single">Single Rule</el-radio-button>
-      <el-radio-button value="batch">Batch Compilation</el-radio-button>
-    </el-radio-group>
+    <div class="compile-mode-row">
+      <el-radio-group v-model="compileMode" class="compile-mode" @change="changeCompileMode">
+        <el-radio-button value="single">Single Rule</el-radio-button>
+        <el-radio-button value="batch">Batch Compilation</el-radio-button>
+      </el-radio-group>
+      <div class="compile-mode-row__actions">
+        <el-button v-if="compileMode === 'single' && batchDetail" link type="primary" class="compile-mode-row__back" @click="backToBatch">← Back to Batch Results</el-button>
+      </div>
+    </div>
     <div class="compile-layout">
       <el-card class="left-panel" shadow="never">
         <template #header>
@@ -812,7 +839,7 @@ onMounted(fetchData);
               <span class="rule-name">{{ ruleNameDisplay(item) }}</span>
             </div>
             <div class="rule-item__meta">
-              <span>{{ getRuleTypeLabel(item.type) || 'Translation unavailable' }}</span>
+              <span class="rule-type" :class="`rule-type--${ruleTypeTone(item.type)}`">{{ getRuleTypeLabel(item.type) || 'Translation unavailable' }}</span>
             </div>
           </div>
           <el-empty
@@ -822,16 +849,24 @@ onMounted(fetchData);
         </div>
 
         <div class="pager">
+          <div class="pager__meta">
+            <span class="pager__count"><b>{{ total }}</b> rule{{ total === 1 ? '' : 's' }}</span>
+            <label class="pager__size">
+              <span>Show</span>
+              <el-select v-model="pageSize" size="small" @change="handlePageSizeChange">
+                <el-option v-for="size in PAGE_SIZE_OPTIONS" :key="size" :label="`${size} / page`" :value="size" />
+              </el-select>
+            </label>
+          </div>
           <el-pagination
             v-model:current-page="currentPage"
-            v-model:page-size="pageSize"
-            :page-sizes="[10, 20, 50, 100]"
             :total="total"
-            layout="total, sizes, prev, pager, next"
+            :page-size="pageSize"
+            :pager-count="5"
+            layout="prev, pager, next"
             small
             background
             @current-change="fetchData"
-            @size-change="fetchData"
           />
         </div>
       </el-card>
@@ -870,7 +905,7 @@ onMounted(fetchData);
             <div class="section-title">Compilation Results</div>
             <el-table :data="batchRows" empty-text="Select rules and click Compile Selected to begin.">
               <el-table-column label="Rule Name" min-width="150"><template #default="scope">{{ ruleNameDisplay(scope.row.rule) }}</template></el-table-column>
-              <el-table-column label="Category" min-width="150"><template #default="scope">{{ getRuleTypeLabel(scope.row.rule.type) || scope.row.rule.type }}</template></el-table-column>
+              <el-table-column label="Category" min-width="150"><template #default="scope"><span class="rule-type" :class="`rule-type--${ruleTypeTone(scope.row.rule.type)}`">{{ getRuleTypeLabel(scope.row.rule.type) || scope.row.rule.type }}</span></template></el-table-column>
               <el-table-column label="Compilation Status" min-width="140"><template #default="scope"><el-tag :type="scope.row.status === 'Compiled' ? 'success' : scope.row.status === 'Failed' ? 'danger' : 'info'">{{ scope.row.status }}</el-tag><div v-if="scope.row.error" class="batch-error">{{ scope.row.error }}</div></template></el-table-column>
               <el-table-column prop="validation" label="Validation Status" min-width="120" />
               <el-table-column label="Actions" width="120"><template #default="scope"><el-button v-if="scope.row.status === 'Compiled' || scope.row.status === 'Needs revision'" link type="primary" @click="viewBatchDetail(scope.row)">View Details</el-button><el-button v-else-if="scope.row.status === 'Failed'" link type="primary" :disabled="batchBusy" @click="retryRow(scope.row)">Retry</el-button></template></el-table-column>
@@ -878,7 +913,6 @@ onMounted(fetchData);
           </section>
         </template>
         <template v-else-if="selectedRule">
-          <el-button v-if="batchDetail" link type="primary" @click="backToBatch">← Back to Batch Results</el-button>
           <section class="pipeline-section">
             <div class="section-heading">
               <div class="section-title"><Layers :size="18" aria-hidden="true" />Intermediate Rule Representation</div>
@@ -888,9 +922,9 @@ onMounted(fetchData);
             <div class="irr-summary">
               <div class="irr-field">
                 <span class="label">Rule Category</span>
-                <el-tag size="small" type="primary" effect="light">
+                <span class="rule-type" :class="`rule-type--${displayIrr?.ruleCategoryTone || 'neutral'}`">
                   {{ displayIrr?.ruleCategory }}
-                </el-tag>
+                </span>
               </div>
               <div class="irr-field">
                 <span class="label">Constraint Object</span>
@@ -1024,11 +1058,13 @@ onMounted(fetchData);
             </div>
           </section>
 
-          <el-dialog v-model="revisionVisible" title="Request revision" width="min(680px, 94vw)" :close-on-click-modal="false" :close-on-press-escape="!revising" :show-close="!revising">
-            <p class="revision-help">Describe what should change. After applying the revision, recompile to update the executable program.</p>
-            <label for="revision-feedback">Revision feedback</label>
-            <el-input id="revision-feedback" v-model="revisionFeedback" @input="revisionError = ''" type="textarea" :rows="4" maxlength="8000" placeholder="Describe changes to Applies when, conditions, logic, or evidence sources. For example: Match the medication name instead of the generic drug name." :disabled="revising" />
-            <el-alert v-if="revisionError" class="revision-error" type="error" :closable="false" show-icon title="Revision could not be applied" :description="revisionError" />
+          <el-dialog v-model="revisionVisible" title="Request revision" width="min(680px, 94vw)" class="revision-dialog" :close-on-click-modal="false" :close-on-press-escape="!revising" :show-close="!revising">
+            <div class="revision-form">
+              <p class="revision-help">Describe what should change. After applying the revision, recompile to update the executable program.</p>
+              <label class="revision-label" for="revision-feedback">Revision feedback</label>
+              <el-input id="revision-feedback" v-model="revisionFeedback" @input="revisionError = ''" type="textarea" :rows="4" maxlength="8000" placeholder="Describe changes to Applies when, conditions, logic, or evidence sources. For example: Match the medication name instead of the generic drug name." :disabled="revising" />
+              <el-alert v-if="revisionError" class="revision-error" type="error" :closable="false" show-icon title="Revision could not be applied" :description="revisionError" />
+            </div>
             <template #footer><el-button :disabled="revising" @click="revisionVisible = false">Cancel</el-button><el-button type="primary" :loading="revising" :disabled="!revisionFeedback.trim() || compiling" @click="submitRevision">Apply revision</el-button></template>
           </el-dialog>
 
@@ -1095,6 +1131,29 @@ onMounted(fetchData);
 .revision-context strong { display: block; margin-top: 6px; }.revision-context p { margin: 4px 0; }
 .revision-error { margin-top: 12px; }
 .revision-help { color: #64758a; line-height: 1.5; }.revision-submit { margin-top: 12px; }
+/* ---------- Request revision dialog ----------
+   The body used to be a stack of bare children, so the "Revision feedback"
+   label sat flush against the help paragraph above and the textarea below.
+   The form is now an explicit stack with a deliberate rhythm: the help
+   paragraph is separated from the field by a clear break, and the label
+   stays attached to the control it names.
+   --------------------------------------------------------------- */
+.revision-form { display: flex; flex-direction: column; }
+.revision-form .revision-help { margin: 0 0 22px; }
+.revision-label {
+  display: block;
+  margin: 0 0 8px;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.revision-form :deep(.el-textarea__inner) {
+  padding: 10px 12px;
+  line-height: 1.6;
+  border-radius: 8px;
+}
+.revision-form .revision-error { margin-top: 14px; }
 .code-editor-input { display:block; height:100%; }
 .code-editor-input :deep(.el-textarea), .code-editor-input :deep(textarea) { height:100%; }
 .code-editor-input :deep(textarea) { min-height:360px; padding:20px; color:#dce6f3; background:#111c30; border:0; border-radius:0; font-family:'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size:13px; line-height:22px; resize:vertical; }
@@ -1112,8 +1171,13 @@ onMounted(fetchData);
   background: #f5f7fb;
 }
 
+/* The alert sits between the header rule and the mode switch. Both
+   neighbours are 20px away from it, so the alert reads as a band that
+   belongs to neither. The header carries an extra 20px of margin that
+   would otherwise push the alert away from the rule above; the negative
+   top margin cancels it and equalises the two gaps. */
 .feedback-context {
-  margin: -4px 0 0;
+  margin: -20px 0 0;
 }
 
 .page-title {
@@ -1123,25 +1187,8 @@ onMounted(fetchData);
   padding: 6px 0 14px;
 }
 
-.title-bar {
-  width: 4px;
-  height: 18px;
-  margin-top: 3px;
-  background: #409eff;
-  border-radius: 3px;
-}
 
-.title-main {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
 
-.title-sub {
-  margin-top: 4px;
-  font-size: 13px;
-  color: #8a94a6;
-}
 
 .compile-layout {
   display: grid;
@@ -1244,9 +1291,9 @@ onMounted(fetchData);
   gap: 10px;
   padding: 13px 14px;
   background: #fff;
-  border: 1px solid #e5ebf3;
+  border: 1px solid #e2e8f0;
   border-radius: 9px;
-  box-shadow: 0 3px 10px rgb(45 76 112 / 4%);
+  box-shadow: none;
 }
 
 .section-heading {
@@ -1593,39 +1640,93 @@ onMounted(fetchData);
   background: #f5f7fb;
 }
 .page-title {
-  gap: 18px;
+  gap: 16px;
   align-items: center;
-  min-height: 108px;
-  padding: 8px 0 20px;
-  border-bottom: 1px solid #dfe5ef;
+  min-height: 92px;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid #e2e8f0;
 }
 .page-title__icon {
   display: grid;
-  flex: 0 0 48px;
-  width: 48px;
-  height: 48px;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
   place-items: center;
-  color: #4338ca;
-  background: #eef2ff;
-  border: 1px solid #dde3ff;
-  border-radius: 14px;
+  color: #0e7490;
+  background: #ecfeff;
+  border: 1px solid #c8eaf0;
+  border-radius: 8px;
 }
 .page-title__copy { min-width: 0; }
-.page-title__eyebrow { color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
-.title-main { margin: 4px 0 0; color: #0f172a; font-size: 30px; font-weight: 650; line-height: 1.27; }
-.title-sub { margin: 5px 0 0; color: #475569; font-size: 14px; line-height: 1.57; }
-.compile-mode { align-self: flex-start; padding: 4px; background: #e9eef5; border-radius: 10px; }
-.compile-mode :deep(.el-radio-button__inner) { height: 32px; padding: 8px 17px; color: #475569; background: transparent; border: 1px solid transparent; border-radius: 7px !important; box-shadow: none !important; font-weight: 500; }
-.compile-mode :deep(.el-radio-button:first-child .el-radio-button__inner) { border-left: 1px solid transparent; }
-.compile-mode :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) { color: #0f172a; background: #fff; border-color: #dce3ee; box-shadow: 0 1px 3px rgb(15 23 42 / 9%) !important; font-weight: 600; }
+.title-main { margin: 0; color: #0f172a; font-size: 28px; font-weight: 650; line-height: 1.18; letter-spacing: -0.015em; }
+.title-sub { margin: 5px 0 0; color: #475569; font-size: 13px; line-height: 20px; }
+/* ---------- Mode switch ----------
+   The segmented control used to shrink-wrap its content, so its right edge
+   stopped 20px short of the card below it, and the two options shared a
+   border so they read as one block. It now sits in a grid row that
+   mirrors the layout below: the control spans the full width of the left
+   column, and the options are two separate buttons with a real gap.
+   --------------------------------------------------------------- */
+.compile-mode-row {
+  display: grid;
+  grid-template-columns: minmax(272px, 288px) minmax(0, 1fr);
+  gap: 24px;
+}
+.compile-mode {
+  display: flex;
+  gap: 8px;
+  align-self: stretch;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.compile-mode :deep(.el-radio-button) { flex: 1 1 0; min-width: 0; }
+.compile-mode :deep(.el-radio-button__inner) {
+  display: flex;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  align-items: center;
+  justify-content: center;
+  color: #475569;
+  background: transparent;
+  border: 1px solid #dce3ee;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  font-weight: 500;
+}
+.compile-mode :deep(.el-radio-button__original-radio:checked + .el-radio-button__inner) {
+  color: #0f172a;
+  background: #fff;
+  border-color: #dce3ee;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 9%) !important;
+  font-weight: 600;
+}
 .compile-layout { grid-template-columns: minmax(272px, 288px) minmax(0, 1fr); gap: 24px; align-items: start; }
 .left-panel, .right-panel { min-width: 0; border: 0; background: transparent; box-shadow: none !important; }
-.left-panel { border: 1px solid var(--rf-line); background: white; border-radius: 12px; }
+.left-panel { border: 1px solid var(--rf-line); background: white; border-radius: 10px; }
 .left-panel :deep(.el-card__header) { padding: 16px; border-bottom-color: var(--rf-line); }
 .left-panel :deep(.el-card__body) { gap: 12px; padding: 16px; }
 .right-panel :deep(.el-card__header) { padding: 0 0 14px; border: 0; background: transparent; }
 .right-panel :deep(.el-card__body) { gap: 16px; padding: 0; }
 .panel-header { min-width: 0; color: #334155; font-size: 15px; }
+/* The "Back to Batch Results" escape hatch lives in the mode row, in the
+   right column of the same grid. It is vertically centred against the
+   mode switch, so the two read as one toolbar line, and it sits directly
+   above the compilation-state tag in the panel header below. */
+.compile-mode-row__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.compile-mode-row__back {
+  height: 20px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+.compile-mode-row__back :deep(span) { display: inline-flex; align-items: center; }
 .panel-header__label, .section-title { display: inline-flex; gap: 9px; align-items: center; }
 .panel-header__label { color: #0f172a; font-size: 16px; font-weight: 600; }
 .panel-header .el-button svg, .toolbar .el-button svg { flex: none; margin-right: 7px; }
@@ -1641,12 +1742,88 @@ onMounted(fetchData);
 .rule-item.active .rule-name { color: #1e40af; }
 .rule-number { color: #64748b; font-size: 12px; line-height: 21px; }
 .rule-item__meta { margin: 5px 0 0 25px; color: #64748b; font-size: 12px; line-height: 18px; overflow: visible; text-overflow: clip; white-space: normal; }
-.pager { justify-content: flex-start; overflow-x: auto; padding-top: 5px; }
-.pager :deep(.el-pagination) { flex-wrap: wrap; gap: 5px 0; white-space: normal; }
-.pager :deep(.el-pagination__total) { flex-basis: 100%; }
+/* ---------- Rule list: category chip ----------
+   The category used to sit in the meta row as plain grey text, which read
+   like a caption and disappeared into the row. As a chip it survives
+   truncation and reads as a label. The chip itself - shape, colour and
+   type - comes from the shared `.rule-type` rule in global.css: a rule
+   category is metadata, not a status, so every category shares one
+   neutral tone instead of a palette.
+   --------------------------------------------------------------- */
+
+/* ---------- Pagination ----------
+   The stock Element Plus pagination ("total, sizes, prev, pager, next")
+   cannot fit a 280px sidebar: it wrapped onto four ragged rows. The
+   count and the page size now live in one quiet meta row, and the pager
+   itself keeps to a single line of number buttons.
+   --------------------------------------------------------------- */
+.pager {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rf-line);
+}
+.pager__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pager__count {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 18px;
+}
+.pager__count b {
+  color: #0f172a;
+  font-weight: 600;
+}
+.pager__size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 18px;
+}
+.pager__size :deep(.el-select) { width: 108px; }
+.pager__size :deep(.el-select__wrapper) {
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.pager :deep(.el-pagination) {
+  flex-wrap: nowrap;
+  gap: 6px;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+/* The pager group hugs the "prev" button on the left, and "next" is pushed
+   to the far right so both ends land on the same edges as the rest of the
+   column content. */
+.pager :deep(.el-pager) { gap: 6px; margin-right: auto; }
+.pager :deep(.el-pagination button),
+.pager :deep(.el-pagination li) {
+  min-width: 26px;
+  height: 26px;
+  margin: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 24px;
+}
+.pager :deep(.el-pagination li.is-active) { background: #2563eb; }
+.pager :deep(.el-pagination .btn-prev),
+.pager :deep(.el-pagination .btn-next) {
+  padding: 0;
+  background: #fff;
+}
+.pager :deep(.el-pagination .btn-prev:hover),
+.pager :deep(.el-pagination .btn-next:hover) { color: #2563eb; }
 .right-panel .panel-header :deep(.el-tag) { border-radius: 6px; }
 .pipeline-section { gap: 14px; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: none; }
-.pipeline-section:has(.irr-summary) { gap: 15px; border-color: #dde4f0; border-radius: 16px; box-shadow: 0 4px 20px rgb(15 23 42 / 5%); }
+.pipeline-section:has(.irr-summary) { gap: 15px; border-color: #e2e8f0; border-radius: 10px; box-shadow: none; }
 .section-heading { min-height: 24px; gap: 12px; align-items: center; }
 .section-title { min-width: 0; color: #0f172a; font-size: 16px; font-weight: 600; line-height: 24px; }
 .pipeline-section:has(.irr-summary) .section-title { font-size: 14px; color: #475569; }
@@ -1659,6 +1836,7 @@ onMounted(fetchData);
 .irr-field .label { color: #64748b; font-size: 12px; font-weight: 500; }
 .irr-field strong { color: #0f172a; font-size: 14px; line-height: 22px; }
 .irr-field :deep(.el-tag) { align-self: flex-start; color: #475569; background: #fff; border-color: #dce3ee; }
+.irr-field .rule-type { align-self: flex-start; }
 .description-box { color: #0f172a; font-size: 16px; line-height: 26px; }
 .toolbar { gap: 12px 16px; align-items: center; padding: 0; }
 .toolbar__primary, .toolbar__secondary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -1708,35 +1886,23 @@ onMounted(fetchData);
 .compile-page :deep(.el-button:focus-visible), .rule-item:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .rule-item { transition: none; } }
 
-@media (width <= 1024px) {
-  .compile-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .code-box {
-    min-height: 240px;
-  }
-
-  .irr-summary {
-    grid-template-columns: 1fr;
-  }
+@media (max-width: 1024px) {
+  .compile-layout { grid-template-columns: 1fr; }
+  .compile-mode-row { grid-template-columns: 1fr; }
+  .code-box { min-height: 240px; }
+  .irr-summary { grid-template-columns: 1fr; }
   .irr-field--condition { grid-column: 1; }
   .toolbar__secondary { padding-left: 0; border-left: 0; }
   .batch-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-
-  .decision-logic {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .decision-logic .expression-box {
-    width: 100%;
-  }
+  .decision-logic { align-items: flex-start; flex-direction: column; }
+  .decision-logic .expression-box { width: 100%; }
 }
-@media (width <= 640px) {
+@media (max-width: 768px) {
+  .page-title { align-items: flex-start; flex-wrap: wrap; }
   .title-main { font-size: 24px; }
-  .page-title { align-items: flex-start; }
+  .page-title__icon { width: 40px; height: 40px; border-radius: 12px; }
   .toolbar__primary, .toolbar__secondary { width: 100%; }
+  .batch-metrics { grid-template-columns: minmax(0, 1fr); }
   .batch-metrics > span:nth-child(2) { border-right: 0; }
 }
 </style>

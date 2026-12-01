@@ -4,6 +4,9 @@ import { unmountGlobalLoading } from '@vben/utils';
 import { overridesPreferences } from './preferences';
 import { registerOfflineIcons } from './offline-icons';
 
+// Design tokens must load before global.css so that the semantic layer can
+// back the flat `--rf-*` aliases that the shell and views rely on.
+import '#/styles/tokens/index.css';
 import '#/styles/global.css';
 
 /**

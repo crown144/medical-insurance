@@ -133,8 +133,10 @@ onMounted(loadClues);
   <div class="page-wrap">
     <div class="content-card">
       <div class="page-title">
-        <div class="title-bar"></div>
-        <div>
+        <span class="page-title__icon" aria-hidden="true">
+          <el-icon :size="24"><View /></el-icon>
+        </span>
+        <div class="page-title__copy">
           <div class="title-main">Violation Clues</div>
           <div class="title-sub">Developer access: structured clue preview</div>
         </div>
@@ -180,8 +182,7 @@ onMounted(loadClues);
         ref="tableRef"
         v-loading="loading"
         :data="rows"
-        border
-        stripe
+        class="clues-table"
         row-key="externalClueId"
         style="width: 100%"
         @selection-change="handleSelectionChange"
@@ -231,14 +232,70 @@ onMounted(loadClues);
 </template>
 
 <style scoped>
-.page-wrap { min-height: calc(100vh - 36px); padding: 18px; background: #f5f7fb; }
-.content-card { padding: 18px; background: #fff; border-radius: 10px; box-shadow: 0 2px 10px #1018280f; }
-.page-title { display: flex; gap: 10px; padding: 6px 0 14px; margin-bottom: 14px; border-bottom: 1px solid #eef2f7; }
-.title-bar { width: 4px; height: 38px; border-radius: 3px; background: #409eff; }
-.title-main { color: #1f2d3d; font-size: 18px; font-weight: 600; }
-.title-sub { margin-top: 4px; color: #8a94a6; font-size: 13px; }
-.query-card { padding: 14px 14px 0; margin-bottom: 14px; border: 1px solid #eef2f7; border-radius: 8px; }
+.page-wrap { min-height: calc(100vh - 36px); padding: 18px; background: #f5f7fb;
+  max-width: 1400px;
+  margin-inline: auto;
+}
+/* Grouping shell only - the sections below carry the surfaces. */
+.content-card { padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+/* Filters are a recessed tool area. */
+.query-card { padding: 16px 18px 0; margin-bottom: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }
 .batch-actions { display: flex; gap: 10px; align-items: center; padding: 0 0 14px; }
 .pager { display: flex; justify-content: flex-end; padding-top: 14px; }
+.clues-table { overflow: hidden; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; }
+.clues-table :deep(.el-table__cell) { border-right: none; }
+.clues-table :deep(th.el-table__cell) { height: 40px; color: #64748b; background: #f8fafc; font-size: 11px; font-weight: 600; }
+.clues-table :deep(td.el-table__cell) { padding: 11px 0; color: #334155; font-size: 13px; line-height: 20px; }
+.clues-table :deep(.el-table__row:hover > td.el-table__cell) { background: #f8fafc; }
 .json-preview { max-height: 60vh; padding: 14px; overflow: auto; border-radius: 6px; background: #0f172a; color: #e2e8f0; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 92px;
+  padding: 4px 0 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.page-title__icon {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: #0e7490;
+  background: #ecfeff;
+  border: 1px solid #c8eaf0;
+  border-radius: 8px;
+}
+.page-title__copy { min-width: 0; }
+.title-main {
+  margin: 0;
+  color: #0f172a;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+}
+.title-sub {
+  margin: 5px 0 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 20px;
+}
+@media (max-width: 1024px) {
+  .page-wrap { padding: 14px; }
+  .content-card { padding: 16px; }
+  .page-title { align-items: flex-start; flex-wrap: wrap; }
+  .query-card { padding: 14px 14px 0; }
+}
+@media (max-width: 768px) {
+  .page-wrap { padding: 12px; }
+  .content-card { padding: 14px 12px; }
+  .page-title { align-items: flex-start; flex-wrap: wrap; }
+  .title-main { font-size: 24px; }
+  .page-title__icon { width: 40px; height: 40px; border-radius: 12px; }
+  .query-actions { flex-wrap: wrap; }
+  .pagination-bar { justify-content: center; }
+}
 </style>

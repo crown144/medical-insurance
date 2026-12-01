@@ -12,8 +12,18 @@ import type {
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { DataAnalysis, Download, Refresh, Search, Upload } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import {
+  DataAnalysis,
+  DocumentChecked,
+  Download,
+  Refresh,
+  Search,
+  Upload,
+} from '@element-plus/icons-vue';
+import {
+  ElIcon,
+  ElMessage,
+} from 'element-plus';
 import {
   getRuleDescriptionEnglish,
   getRuleNameEnglish,
@@ -522,37 +532,43 @@ onMounted(() => {
     <div class="content-card">
       <!-- 页面标题 -->
       <div class="page-title">
-        <div class="title-bar"></div>
-        <div class="title-text">
-          <div class="title-main">Inspection Comparison</div>
-          <div class="title-sub">Inspection import → automated audit task construction → result alignment</div>
+        <div class="title-block">
+          <span class="title-block__icon" aria-hidden="true">
+            <ElIcon :size="24"><DocumentChecked /></ElIcon>
+          </span>
+          <div class="title-block__copy">
+            <div class="title-block__main">Inspection Comparison</div>
+            <div class="title-block__sub">
+              Inspection import → automated audit task construction → result alignment
+            </div>
+          </div>
         </div>
       </div>
 
       <!-- 统计卡片 -->
       <div class="stats-row">
         <div class="stat-card">
-          <div class="stat-value" style="color: #1677ff">{{ stats.totalImports }}</div>
+          <div class="stat-value stat-value--navy">{{ stats.totalImports }}</div>
           <div class="stat-label">Import Batches</div>
         </div>
         <div class="stat-card">
-          <div class="stat-value" style="color: #722ed1">{{ stats.totalRawRecords }}</div>
+          <div class="stat-value stat-value--clinical">{{ stats.totalRawRecords }}</div>
           <div class="stat-label">Raw Records</div>
         </div>
         <div class="stat-card">
-          <div class="stat-value" style="color: #52c41a">{{ stats.auditTaskCount }}</div>
+          <div class="stat-value stat-value--clinical">{{ stats.auditTaskCount }}</div>
           <div class="stat-label">Audit Tasks</div>
         </div>
         <div class="stat-card">
-          <div class="stat-value" style="color: #1677ff">{{ stats.alignmentRate }}%</div>
+          <div class="stat-value stat-value--navy">{{ stats.alignmentRate }}%</div>
           <div class="stat-label">Alignment Rate</div>
         </div>
         <div class="stat-card">
-          <div class="stat-value" style="color: #faad14">{{ stats.diffCount }}</div>
+          <div class="stat-value stat-value--review">{{ stats.diffCount }}</div>
           <div class="stat-label">Total Differences</div>
         </div>
         <div class="stat-card">
-          <div class="stat-value" style="color: #ff4d4f">{{ stats.unresolvedDiffCount }}</div>
+          <div class="stat-value stat-value--violation">{{ stats.unresolvedDiffCount }}</div>
           <div class="stat-label">Unresolved Differences</div>
         </div>
       </div>
@@ -715,7 +731,7 @@ onMounted(() => {
                   </el-table-column>
                   <el-table-column prop="issue_description" label="Issue Description" min-width="160" show-overflow-tooltip />
                   <el-table-column label="Amount" width="110" align="center">
-                    <template #default="{ row }">{{ row.involved_amount?.toLocaleString() }}</template>
+                    <template #default="{ row }">{{ row.involved_amount?.toLocaleString('en-US') }}</template>
                   </el-table-column>
                 </el-table>
               </div>
@@ -1037,7 +1053,6 @@ onMounted(() => {
               <el-table
                 :data="alignmentItems"
                 v-loading="alignmentLoading"
-                border
                 class="task-table"
                 style="width: 100%"
               >
@@ -1247,40 +1262,58 @@ onMounted(() => {
   padding: 18px;
   min-height: calc(100vh - 36px);
   box-sizing: border-box;
+  max-width: 1400px;
+  margin-inline: auto;
 }
+/* PANEL surface: white ground, hairline border, no shadow. */
 .content-card {
   background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 10px;
   padding: 18px 18px 16px;
-  box-shadow: 0 2px 10px rgba(16, 24, 40, 0.06);
+  box-shadow: none;
 }
 
 /* 标题 */
 .page-title {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 6px 0 14px;
-  border-bottom: 1px solid #eef2f7;
-  margin-bottom: 14px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 92px;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid #e2e8f0;
+  margin-bottom: 20px;
 }
-.title-bar {
-  width: 4px;
-  height: 18px;
-  background: #409eff;
-  border-radius: 3px;
-  margin-top: 3px;
+.title-block {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
 }
-.title-main {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2d3d;
-  line-height: 1.2;
+.title-block__icon {
+  display: grid;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  color: #0e7490;
+  background: #ecfeff;
+  border: 1px solid #c8eaf0;
+  border-radius: 14px;
 }
-.title-sub {
-  margin-top: 4px;
-  font-size: 13px;
-  color: #8a94a6;
+.title-block__copy { min-width: 0; }
+.title-block__main {
+  margin: 2px 0 3px;
+  color: #0f172a;
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 1.27;
+}
+.title-block__sub {
+  color: #64748b;
+  font-size: 14px;
+  line-height: 22px;
 }
 
 /* 统计卡片 */
@@ -1293,21 +1326,29 @@ onMounted(() => {
 .stat-card {
   flex: 1;
   min-width: 100px;
-  background: #f7f9fc;
-  border: 1px solid #eef2f7;
-  border-radius: 8px;
-  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
   text-align: center;
+  box-shadow: none;
 }
 .stat-value {
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
+.stat-value--navy { color: #1e40af; }
+.stat-value--clinical { color: #0e7490; }
+.stat-value--review { color: #b45309; }
+.stat-value--violation { color: #b91c1c; }
 .stat-label {
   margin-top: 4px;
   font-size: 12px;
-  color: #667085;
+  color: #64748b;
 }
 
 /* Tabs */
@@ -1704,5 +1745,19 @@ onMounted(() => {
   .detail-grid {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 1024px) {
+  .stats-row { flex-wrap: wrap; }
+  .stat-card { min-width: calc(50% - 6px); }
+}
+@media (max-width: 768px) {
+  .stat-card { min-width: calc(50% - 6px); padding: 12px; }
+  .stat-value { font-size: 20px; }
+  .query-row { flex-wrap: wrap; }
+  .query-left { flex-wrap: wrap; }
+  .query-item { flex: 1 1 100%; }
+  .query-item .el-input,
+  .query-item .el-select { width: 100% !important; }
 }
 </style>

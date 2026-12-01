@@ -5,7 +5,7 @@ import type { TaskItem } from '../../api/model/taskModel';
 import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { Document, Refresh, Search, View } from '@element-plus/icons-vue';
+import { DataAnalysis, Document, Refresh, Search, View } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 
 // 引入 API
@@ -77,7 +77,7 @@ const fetchTaskList = async () => {
       violationCount: (item as any).violation_count ?? '-',
       // 完成时间
       finishTime: item.completed_at
-        ? new Date(item.completed_at).toLocaleString()
+        ? new Date(item.completed_at).toLocaleString('en-US', { hour12: false })
         : '-',
     }));
 
@@ -142,10 +142,12 @@ onMounted(() => {
   <div class="page-wrap">
     <div class="content-card">
       <div class="page-title">
-        <div class="title-bar"></div>
-        <div class="title-text">
+        <span class="page-title__icon" aria-hidden="true">
+          <el-icon :size="24"><DataAnalysis /></el-icon>
+        </span>
+        <div class="page-title__copy">
           <div class="title-main">Task Results Overview</div>
-          <div class="title-sub">Task Results Overview</div>
+          <div class="title-sub">Aggregate violations and audit outcomes across all executed tasks.</div>
         </div>
       </div>
 
@@ -201,8 +203,6 @@ onMounted(() => {
         <el-table
           :data="taskList"
           v-loading="isLoading"
-          border
-          stripe
           style="width: 100%"
         >
           <el-table-column
@@ -317,48 +317,63 @@ onMounted(() => {
   background: #f5f7fb;
   padding: 18px;
   min-height: calc(100vh - 36px);
+  max-width: 1400px;
+  margin-inline: auto;
 }
+/* The card is a grouping shell, not a surface. The PANEL surface is
+   applied per section below, so the page does not read as one giant
+   white block. */
 .content-card {
-  background: #fff;
-  border-radius: 10px;
-  padding: 18px 24px;
-  box-shadow: 0 2px 10px rgba(16, 24, 40, 0.06);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
-.page-title {
-  display: flex;
-  gap: 10px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid #eef2f7;
-  margin-bottom: 14px;
-}
-.title-bar {
-  width: 4px;
-  height: 18px;
-  background: #409eff;
-  border-radius: 3px;
-  margin-top: 3px;
-}
-.title-main {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-.title-sub {
-  margin-top: 4px;
-  font-size: 13px;
-  color: #8a94a6;
-}
+/* Filters and search are tools, not content: they sit in a recessed
+   grey inset so they read as "controls" rather than "another card". */
 .query-card {
-  background: #fff;
-  border: 1px solid #eef2f7;
+  padding: 16px 18px 0;
+  margin-bottom: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
-  padding: 18px 18px 0 18px;
-  margin-bottom: 14px;
 }
+/* The table is the PANEL surface: white ground, hairline border,
+   horizontal rules only. */
 .table-card {
-  border: 1px solid #eef2f7;
-  border-radius: 8px;
   overflow: hidden;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.table-card :deep(.el-table) {
+  --el-table-border-color: #e2e8f0;
+  border: 0;
+}
+.table-card :deep(.el-table--border .el-table__cell),
+.table-card :deep(.el-table__cell) {
+  border-right: none;
+}
+.table-card :deep(.el-table--border .el-table__inner-wrapper::after) {
+  display: none;
+}
+.table-card :deep(th.el-table__cell) {
+  height: 40px;
+  color: #64748b;
+  background: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.table-card :deep(td.el-table__cell) {
+  padding: 11px 0;
+  color: #334155;
+  font-size: 13px;
+  line-height: 20px;
+}
+.table-card :deep(.el-table__row:hover > td.el-table__cell) {
+  background: #f8fafc;
 }
 .violation-count {
   color: #f56c6c;
@@ -369,15 +384,64 @@ onMounted(() => {
   color: #e5e7eb;
 }
 .pagination-bar {
-  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
-  padding: 10px;
+  padding: 14px 4px 2px;
 }
 .text-gray-700 {
   color: #374151;
 }
 .font-bold {
   font-weight: 700;
+}
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 92px;
+  padding: 4px 0 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.page-title__icon {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: #0e7490;
+  background: #ecfeff;
+  border: 1px solid #c8eaf0;
+  border-radius: 8px;
+}
+.page-title__copy { min-width: 0; }
+.title-main {
+  margin: 0;
+  color: #0f172a;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+}
+.title-sub {
+  margin: 5px 0 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 20px;
+}
+@media (max-width: 1024px) {
+  .page-wrap { padding: 14px; }
+  .content-card { padding: 16px; }
+  .page-title { align-items: flex-start; flex-wrap: wrap; }
+  .query-card { padding: 14px 14px 0; }
+}
+@media (max-width: 768px) {
+  .page-wrap { padding: 12px; }
+  .content-card { padding: 14px 12px; }
+  .page-title { align-items: flex-start; flex-wrap: wrap; }
+  .title-main { font-size: 24px; }
+  .page-title__icon { width: 40px; height: 40px; border-radius: 12px; }
+  .query-actions { flex-wrap: wrap; }
+  .pagination-bar { justify-content: center; }
 }
 </style>

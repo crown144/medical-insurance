@@ -6,6 +6,7 @@ import { Page, VbenModal } from '@vben/common-ui';
 
 import {
   CircleCheck,
+  Collection,
   Delete,
   Edit,
   Plus,
@@ -504,9 +505,16 @@ function formatParams(params: any) {
   <div class="page-card">
     <!-- Header -->
     <div class="header">
-      <div class="title">
-        <span class="bar"></span>
-        <span>Rule Library</span>
+      <div class="title-block">
+        <span class="title-block__icon" aria-hidden="true">
+          <el-icon :size="24"><Collection /></el-icon>
+        </span>
+        <div class="title-block__copy">
+                    <div class="title-block__main">Rule Library</div>
+          <div class="title-block__sub">
+            Curated rule set for {{ getRuleTypeLabel(ruleTypeSelect) || 'all categories' }}
+          </div>
+        </div>
       </div>
 
       <div class="header-actions">
@@ -544,8 +552,6 @@ function formatParams(params: any) {
     <!-- Table -->
     <el-table
       :data="filteredList"
-      border
-      stripe
       row-key="id"
       style="flex: 1; width: 100%"
       @selection-change="onSelectionChange"
@@ -797,36 +803,61 @@ function formatParams(params: any) {
 </template>
 
 <style scoped>
+/* The PANEL surface: white ground, hairline border, no shadow. */
 .page-card {
   background: #fff;
-  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
   padding: 18px 18px 14px;
-  box-shadow: 0 8px 26px rgba(16, 24, 40, 0.08);
+  box-shadow: none;
   min-height: calc(100vh - 120px);
   /* 使用 Flex 布局确保表格自动撑开 */
   display: flex;
   flex-direction: column;
+  max-width: 1400px;
+  margin-inline: auto;
 }
 .header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: 16px;
+  min-height: 92px;
+  margin-bottom: 16px;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid #e2e8f0;
 }
-.title {
+.title-block {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 18px;
-  font-weight: 700;
-  color: #1f2937;
+  gap: 16px;
+  min-width: 0;
 }
-.bar {
-  width: 4px;
-  height: 18px;
-  border-radius: 10px;
-  background: #3b82f6;
+.title-block__icon {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: #0e7490;
+  background: #ecfeff;
+  border: 1px solid #c8eaf0;
+  border-radius: 8px;
+}
+.title-block__copy { min-width: 0; }
+.title-block__main {
+  margin: 0;
+  color: #0f172a;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+}
+.title-block__sub {
+  margin: 5px 0 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 20px;
 }
 .header-actions {
   display: flex;
@@ -987,5 +1018,19 @@ function formatParams(params: any) {
   margin-top: 14px;
   display: flex;
   justify-content: flex-end;
+}
+
+@media (max-width: 1024px) {
+  .header { align-items: flex-start; flex-wrap: wrap; }
+  .header-actions { flex-wrap: wrap; }
+}
+@media (max-width: 768px) {
+  .title-block__main { font-size: 24px; }
+  .title-block { gap: 12px; }
+  .header-actions { width: 100%; }
+  .header-actions .el-input,
+  .header-actions .el-select { width: 100% !important; }
+  .bulk-bar { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .bulk-right { flex-wrap: wrap; }
 }
 </style>

@@ -1,0 +1,244 @@
+/**
+ * RuleFlow Design System — Layer 3: Component Tokens
+ *
+ * Component-scoped aliases plus the Element Plus bridge.
+ * These are the only tokens that Element Plus / Vben widgets may consume.
+ */
+
+/* ============ Button ============ */
+:root {
+  --rf-btn-height-sm: 28px;
+  --rf-btn-height-md: 34px;
+  --rf-btn-height-lg: 40px;
+  --rf-btn-padding-x-sm: 10px;
+  --rf-btn-padding-x-md: 14px;
+  --rf-btn-padding-x-lg: 18px;
+  --rf-btn-radius: var(--rf-radius-md);
+  --rf-btn-font-size: var(--rf-text-md);
+  --rf-btn-font-weight: var(--rf-weight-medium);
+  --rf-btn-transition: var(--rf-motion-fast) var(--rf-ease-standard);
+
+  --rf-btn-primary-bg: var(--rf-brand-primary);
+  --rf-btn-primary-bg-hover: var(--rf-brand-primary-hover);
+  --rf-btn-primary-bg-active: var(--rf-brand-primary-active);
+  --rf-btn-primary-text: var(--rf-brand-on-primary);
+
+  --rf-btn-default-bg: var(--rf-bg-surface);
+  --rf-btn-default-bg-hover: var(--rf-bg-subtle);
+  --rf-btn-default-border: var(--rf-border-strong);
+  --rf-btn-default-text: var(--rf-text-primary);
+
+  --rf-btn-danger-bg: var(--rf-status-violation);
+  --rf-btn-danger-bg-hover: var(--rf-status-violation-hover);
+  --rf-btn-danger-text: var(--rf-brand-on-primary);
+
+  --rf-btn-text-bg: transparent;
+  --rf-btn-text-text: var(--rf-brand-primary);
+  --rf-btn-text-bg-hover: var(--rf-brand-primary-soft);
+
+  --rf-btn-disabled-bg: var(--rf-bg-muted);
+  --rf-btn-disabled-text: var(--rf-text-disabled);
+  --rf-btn-disabled-border: var(--rf-border-default);
+}
+
+/* ============ Input / Form ============ */
+:root {
+  --rf-input-height: 34px;
+  --rf-input-radius: var(--rf-radius-md);
+  --rf-input-bg: var(--rf-bg-surface);
+  --rf-input-border: var(--rf-border-strong);
+  --rf-input-border-hover: hsl(var(--rf-color-navy-400));
+  --rf-input-border-focus: var(--rf-brand-primary);
+  --rf-input-text: var(--rf-text-primary);
+  --rf-input-placeholder: var(--rf-text-disabled);
+  --rf-input-invalid-border: var(--rf-status-violation);
+  --rf-input-invalid-soft: var(--rf-status-violation-soft);
+  --rf-label-text: var(--rf-text-secondary);
+  --rf-label-font-size: var(--rf-text-sm);
+  --rf-label-required: var(--rf-status-violation);
+}
+
+/* ============ Table ============ */
+:root {
+  --rf-table-header-bg: var(--rf-bg-inset);
+  --rf-table-header-text: var(--rf-text-muted);
+  --rf-table-header-height: 40px;
+  --rf-table-row-height: 40px;
+  --rf-table-row-height-compact: 34px;
+  --rf-table-cell-padding-x: 12px;
+  --rf-table-cell-padding-y: 8px;
+  --rf-table-cell-font-size: var(--rf-type-body-size);
+  --rf-table-border: var(--rf-border-default);
+  --rf-table-row-hover-bg: var(--rf-bg-inset);
+  --rf-table-row-selected-bg: var(--rf-brand-primary-soft);
+  --rf-table-row-selected-border: var(--rf-brand-primary-border);
+  --rf-table-spine-width: 3px;
+  --rf-table-header-font-size: var(--rf-type-label-size);
+  --rf-table-header-font-weight: var(--rf-type-label-weight);
+  --rf-table-header-sort-color: var(--rf-brand-primary);
+  --rf-table-fixed-bg: var(--rf-bg-surface);
+}
+
+/* ============ Panel / Inset ============
+   The two structural surfaces of the app.
+
+   PANEL  - the content ground. White, 1px border, NO shadow. Panels are
+            never nested inside one another at the same weight.
+   INSET  - recessed working area for tools, filters, data and uploads.
+            Grey surface, no shadow, optionally a hairline border.
+   ================================================================ */
+:root {
+  --rf-panel-bg: var(--rf-bg-panel);
+  --rf-panel-border: var(--rf-border-default);
+  --rf-panel-radius: var(--rf-radius-lg);
+  --rf-panel-padding: var(--rf-space-6);
+  --rf-panel-shadow: none;
+
+  --rf-inset-bg: var(--rf-bg-inset);
+  --rf-inset-border: var(--rf-border-default);
+  --rf-inset-radius: var(--rf-radius-md);
+  --rf-inset-padding: var(--rf-space-4);
+
+  /* Legacy card aliases -> panel */
+  --rf-card-bg: var(--rf-bg-panel);
+  --rf-card-border: var(--rf-border-default);
+  --rf-card-radius: var(--rf-radius-lg);
+  --rf-card-padding: var(--rf-space-4);
+  --rf-card-header-padding: var(--rf-space-3) var(--rf-space-4);
+  --rf-card-header-height: 44px;
+  --rf-card-title-font-size: var(--rf-type-section-size);
+  --rf-card-title-weight: var(--rf-type-section-weight);
+  --rf-card-shadow: none;
+  --rf-card-shadow-raised: var(--rf-shadow-md);
+}
+
+/* ============ Page header ============
+   Eyebrow labels were removed. The header is title + description, closed
+   by a hairline rule. Hierarchy is carried by the type scale, not by a
+   tracked-out label above the title.
+   ==================================== */
+:root {
+  --rf-header-title-size: var(--rf-type-display-size);
+  --rf-header-title-weight: var(--rf-type-display-weight);
+  --rf-header-title-leading: var(--rf-type-display-leading);
+  --rf-header-desc-size: var(--rf-type-body-size);
+  --rf-header-desc-color: var(--rf-text-secondary);
+  --rf-header-rule-color: var(--rf-border-default);
+  --rf-header-icon-size: 40px;
+  --rf-header-icon-radius: var(--rf-radius-md);
+}
+
+/* ============ Tag / Badge / Status ============ */
+:root {
+  --rf-tag-height: 22px;
+  --rf-tag-radius: var(--rf-radius-xs);
+  --rf-tag-font-size: var(--rf-text-xs);
+  --rf-tag-padding-x: 8px;
+  --rf-tag-gap: 6px;
+}
+
+/* ============ Shell (Vben layout) ============ */
+:root {
+  --rf-shell-header-height: 56px;
+  --rf-shell-tabbar-height: 40px;
+  --rf-shell-sidebar-width: 248px;
+  --rf-shell-sidebar-collapsed: 72px;
+  --rf-shell-content-padding: var(--rf-space-4);
+  --rf-shell-border: var(--rf-border-default);
+}
+
+/* ============ Evidence spine (status marker) ============ */
+:root {
+  --rf-evidence-spine-width: 3px;
+  --rf-evidence-spine-radius: 2px;
+  --rf-evidence-highlight-bg: hsl(var(--rf-color-amber-100));
+  --rf-evidence-highlight-border: var(--rf-status-review);
+  --rf-evidence-record-bg: var(--rf-bg-subtle);
+  --rf-evidence-record-line-height: 24px;
+}
+
+/* ============ Element Plus bridge ============ */
+:root {
+  --rf-el-radius-base: var(--rf-radius-md);
+  --rf-el-color-primary: var(--rf-brand-primary);
+  --rf-el-color-success: var(--rf-status-compliant);
+  --rf-el-color-warning: var(--rf-status-review);
+  --rf-el-color-danger: var(--rf-status-violation);
+  --rf-el-color-error: var(--rf-status-violation);
+  --rf-el-border-radius-base: var(--rf-radius-md);
+  --rf-el-text-color-primary: var(--rf-text-primary);
+  --rf-el-text-color-regular: var(--rf-text-secondary);
+  --rf-el-border-color: var(--rf-border-default);
+  --rf-el-border-color-light: var(--rf-border-default);
+  --rf-el-fill-color-blank: var(--rf-bg-surface);
+  --rf-el-font-size-base: var(--rf-text-md);
+}
+
+/*
+ * Element Plus derived-colour overrides.
+ *
+ * Vben's `useElementPlusDesignTokens()` maps `--primary-500` onto
+ * `--el-color-primary` and derives the `light-*` ramp from `theme-colors`.
+ * In light mode it resolves `light-9` to `--primary-950` (very dark navy),
+ * which inverts the expected "hover gets lighter" behaviour for plain
+ * buttons. We therefore take explicit control of the ramp here.
+ *
+ * Selector is `html:root` (specificity 0,1,1) rather than `html` (0,0,1) so
+ * that it beats Vben's runtime-injected `:root { ... }` block, which is
+ * written by `updateCSSVariables(variables, '__vben_design_styles__')`.
+ * Inline styles on <html> would still win, but those only set the
+ * `--primary-*` primitives — never `--el-*` — so the bridge holds.
+ */
+html:root {
+  --el-color-primary: hsl(var(--rf-color-navy-800));
+  --el-color-primary-dark-2: hsl(var(--rf-color-navy-700));
+  --el-color-primary-light-3: hsl(var(--rf-color-navy-200));
+  --el-color-primary-light-5: hsl(var(--rf-color-navy-100));
+  --el-color-primary-light-7: hsl(var(--rf-color-navy-50));
+  --el-color-primary-light-8: hsl(var(--rf-color-navy-50));
+  --el-color-primary-light-9: hsl(var(--rf-color-navy-50));
+
+  --el-color-success: hsl(var(--rf-color-green-700));
+  --el-color-success-dark-2: hsl(var(--rf-color-green-800));
+  --el-color-success-light-3: hsl(var(--rf-color-green-200));
+  --el-color-success-light-5: hsl(var(--rf-color-green-100));
+  --el-color-success-light-7: hsl(var(--rf-color-green-50));
+  --el-color-success-light-8: hsl(var(--rf-color-green-50));
+  --el-color-success-light-9: hsl(var(--rf-color-green-50));
+
+  --el-color-warning: hsl(var(--rf-color-amber-600));
+  --el-color-warning-dark-2: hsl(var(--rf-color-amber-700));
+  --el-color-warning-light-3: hsl(var(--rf-color-amber-200));
+  --el-color-warning-light-5: hsl(var(--rf-color-amber-100));
+  --el-color-warning-light-7: hsl(var(--rf-color-amber-50));
+  --el-color-warning-light-8: hsl(var(--rf-color-amber-50));
+  --el-color-warning-light-9: hsl(var(--rf-color-amber-50));
+
+  --el-color-danger: hsl(var(--rf-color-red-700));
+  --el-color-danger-dark-2: hsl(var(--rf-color-red-800));
+  --el-color-danger-light-3: hsl(var(--rf-color-red-200));
+  --el-color-danger-light-5: hsl(var(--rf-color-red-100));
+  --el-color-danger-light-7: hsl(var(--rf-color-red-50));
+  --el-color-danger-light-8: hsl(var(--rf-color-red-50));
+  --el-color-danger-light-9: hsl(var(--rf-color-red-50));
+
+  --el-color-error: hsl(var(--rf-color-red-700));
+  --el-color-error-dark-2: hsl(var(--rf-color-red-800));
+  --el-color-error-light-3: hsl(var(--rf-color-red-200));
+  --el-color-error-light-5: hsl(var(--rf-color-red-100));
+  --el-color-error-light-7: hsl(var(--rf-color-red-50));
+  --el-color-error-light-8: hsl(var(--rf-color-red-50));
+  --el-color-error-light-9: hsl(var(--rf-color-red-50));
+
+  --el-border-radius-base: var(--rf-radius-md);
+  --el-border-radius-small: var(--rf-radius-sm);
+  --el-font-size-base: var(--rf-text-md);
+  --el-text-color-primary: var(--rf-text-primary);
+  --el-text-color-regular: var(--rf-text-secondary);
+  --el-text-color-secondary: var(--rf-text-muted);
+  --el-border-color: var(--rf-border-default);
+  --el-border-color-light: var(--rf-border-default);
+  --el-border-color-lighter: var(--rf-border-muted);
+  --el-fill-color-blank: var(--rf-bg-surface);
+  --el-fill-color-light: var(--rf-bg-subtle);
+}

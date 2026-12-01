@@ -1,19 +1,28 @@
 :root {
-  --rf-canvas: #f5f7fb;
-  --rf-surface: #ffffff;
-  --rf-surface-subtle: #f8fafc;
-  --rf-text: #0f172a;
-  --rf-text-secondary: #475569;
-  --rf-text-muted: #64748b;
-  --rf-border: #e2e8f0;
-  --rf-border-strong: #d6e0ec;
-  --rf-primary: #2563eb;
-  --rf-primary-hover: #1d4ed8;
-  --rf-primary-soft: #eff6ff;
-  --rf-primary-border: #d6e5fc;
-  --rf-focus: #1d4ed8;
-  --rf-duration-fast: 120ms;
-  --rf-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Flat aliases kept for the shell and legacy views. They now resolve to the
+     semantic layer in `styles/tokens/semantics.css` so a single source of
+     truth owns every colour decision. */
+  --rf-canvas: var(--rf-bg-canvas);
+  --rf-surface: var(--rf-bg-surface);
+  --rf-surface-subtle: var(--rf-bg-subtle);
+  --rf-text: var(--rf-text-primary);
+  --rf-text-2: var(--rf-text-secondary);
+  --rf-text-3: var(--rf-text-muted);
+  --rf-border: var(--rf-border-default);
+  --rf-border-2: var(--rf-border-strong);
+  --rf-primary: var(--rf-brand-primary);
+  --rf-primary-hover: var(--rf-brand-primary-hover);
+  --rf-primary-soft: var(--rf-brand-primary-soft);
+  --rf-primary-border: var(--rf-brand-primary-border);
+  --rf-focus: var(--rf-focus-ring);
+  --rf-duration-fast: var(--rf-motion-fast);
+  --rf-ease: var(--rf-ease-standard);
+
+  /* Elevation scale — depth encodes hierarchy, never decoration. */
+  --rf-elev-0: none;
+  --rf-elev-1: var(--rf-shadow-xs);
+  --rf-elev-2: 0 4px 20px rgb(15 23 42 / 5%);
+  --rf-elev-3: var(--rf-shadow-lg);
 }
 
 body {
@@ -28,7 +37,7 @@ header .flex.h-full.min-w-0.flex-shrink-0.items-center {
 
 /* Brand area */
 aside.bg-sidebar {
-  border-color: var(--rf-border-strong) !important;
+  border-color: var(--rf-border-2) !important;
   background: var(--rf-surface) !important;
   box-shadow: 3px 0 18px rgb(15 23 42 / 2.5%);
 }
@@ -74,7 +83,7 @@ aside.bg-sidebar a img {
 .ruleflow-brand__descriptor {
   margin-top: 4px;
   overflow: hidden;
-  color: var(--rf-text-muted);
+  color: var(--rf-text-3);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.045em;
@@ -91,7 +100,7 @@ aside.bg-sidebar .vben-menu.is-vertical {
   --menu-item-margin-x: 12px;
   --menu-item-margin-y: 6px;
   --menu-item-radius: 10px;
-  --menu-item-color: var(--rf-text-secondary);
+  --menu-item-color: var(--rf-text-2);
   --menu-item-hover-color: var(--rf-text);
   --menu-item-hover-background-color: var(--rf-surface-subtle);
   --menu-item-active-color: var(--rf-primary-hover);
@@ -119,8 +128,9 @@ aside.bg-sidebar .vben-sub-menu-content:hover {
 }
 
 aside.bg-sidebar .vben-menu-item.is-active {
-  border-color: var(--rf-primary-border);
-  box-shadow: inset 3px 0 0 var(--rf-primary);
+  border-color: var(--rf-border-selected);
+  background: var(--rf-primary-soft);
+  color: var(--rf-primary-hover);
   font-weight: 650;
 }
 
@@ -131,7 +141,7 @@ aside.bg-sidebar .vben-menu__icon {
   border: 1px solid var(--rf-border);
   border-radius: 8px;
   background: var(--rf-surface-subtle);
-  color: var(--rf-text-muted);
+  color: var(--rf-text-3);
   transition:
     color var(--rf-duration-fast) var(--rf-ease),
     background-color var(--rf-duration-fast) var(--rf-ease),
@@ -146,7 +156,7 @@ aside.bg-sidebar .vben-sub-menu-content:hover .vben-menu__icon {
 
 aside.bg-sidebar .vben-menu-item.is-active .vben-menu__icon {
   border-color: var(--rf-primary-border);
-  background: #dbeafe;
+  background: var(--rf-brand-primary-soft-hover);
   color: var(--rf-primary-hover);
 }
 
@@ -163,6 +173,132 @@ aside.bg-sidebar .vben-menu.is-collapse .vben-sub-menu-content {
 
 aside.bg-sidebar .vben-menu.is-collapse .vben-menu__icon {
   margin-right: 0;
+}
+
+/* =========================================================
+   Shared page header.
+
+   Every view uses the same recipe: an icon block, a title, a
+   description, and a hairline rule. The eyebrow label was removed -
+   hierarchy comes from the type scale and whitespace instead.
+
+   The icon block uses the clinical teal as a STATIC context cue.
+   It is never used on anything clickable.
+   ========================================================= */
+.page-title,
+.workbench-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 92px;
+  padding: 4px 0 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--rf-header-rule-color);
+}
+.page-title__icon,
+.workbench-header__icon {
+  display: grid;
+  flex: none;
+  width: var(--rf-header-icon-size);
+  height: var(--rf-header-icon-size);
+  place-items: center;
+  color: var(--rf-brand-clinical);
+  background: var(--rf-brand-clinical-soft);
+  border: 1px solid var(--rf-brand-clinical-border);
+  border-radius: var(--rf-header-icon-radius);
+}
+.page-title__copy,
+.title-copy,
+.workbench-header > div {
+  min-width: 0;
+}
+.page-title__eyebrow,
+.title-main,
+.title-sub {
+  display: block;
+}
+.title-main,
+.workbench-header h1 {
+  margin: 0;
+  color: var(--rf-text-primary);
+  font-size: var(--rf-header-title-size);
+  font-weight: var(--rf-header-title-weight);
+  line-height: var(--rf-header-title-leading);
+  letter-spacing: -0.015em;
+}
+.title-sub,
+.workbench-header p {
+  margin: 5px 0 0;
+  color: var(--rf-header-desc-color);
+  font-size: var(--rf-header-desc-size);
+  line-height: 1.5;
+}
+
+/* Header action buttons sit on the right of the header row. */
+.page-title .header-action,
+.page-title > .el-button {
+  margin-left: auto;
+}
+
+/* =========================================================
+   Tables.
+
+   Element Plus draws a full grid when `border` is set. The audit
+   tables read better with horizontal rules only: the row structure
+   carries the eye, and the vertical lines just add noise.
+   ========================================================= */
+.el-table {
+  --el-table-border-color: var(--rf-border-default);
+  --el-table-header-bg-color: var(--rf-table-header-bg);
+  --el-table-header-text-color: var(--rf-table-header-text);
+  --el-table-row-hover-bg-color: var(--rf-table-row-hover-bg);
+  font-size: var(--rf-table-cell-font-size);
+}
+.el-table th.el-table__cell {
+  font-size: var(--rf-table-header-font-size);
+  font-weight: var(--rf-table-header-font-weight);
+  letter-spacing: 0.01em;
+}
+.el-table--border .el-table__cell {
+  border-right: none;
+}
+.el-table--border .el-table__cell:last-child {
+  border-right: none;
+}
+.el-table--border .el-table__inner-wrapper::after {
+  display: none;
+}
+
+/* =========================================================
+   Rule type chip.
+
+   The category of a rule is metadata, not a status: it must never
+   read as "this rule failed" or "this rule is a warning". Every
+   category therefore shares ONE neutral tone - a slate chip on a
+   soft slate surface. Tone carries meaning, so spending it on a
+   taxonomy would dilute it.
+
+   Views keep their own `.rule-type--*` modifiers for structure, but
+   the colour comes from here, so the chip looks identical wherever
+   it appears.
+   ========================================================= */
+.rule-type {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--rf-border-default);
+  border-radius: 4px;
+  background: var(--rf-bg-subtle);
+  color: var(--rf-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Top navigation context and route tabs */
@@ -182,7 +318,7 @@ header.bg-header {
   border: 1px solid var(--rf-border);
   border-radius: 999px;
   background: var(--rf-surface-subtle);
-  color: var(--rf-text-muted);
+  color: var(--rf-text-3);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.025em;
@@ -193,8 +329,7 @@ header.bg-header {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #0e7490;
-  box-shadow: 0 0 0 3px #ecfeff;
+  background: var(--rf-brand-clinical);
 }
 
 section:has(.vben-tabs-content) {
@@ -203,7 +338,7 @@ section:has(.vben-tabs-content) {
 }
 
 .vben-tabs-content .tab-item {
-  color: var(--rf-text-muted);
+  color: var(--rf-text-3);
   font-weight: 500;
 }
 

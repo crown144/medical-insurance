@@ -119,10 +119,10 @@ const fetchTableData = async () => {
         // 时间信息
         visitDate: '-', // 就诊时间暂无
         dischargeTime: item.discharge_date
-          ? new Date(item.discharge_date).toLocaleDateString()
+          ? new Date(item.discharge_date).toLocaleDateString('en-US')
           : '-', // 出院时间
         createTime: item.created_at
-          ? new Date(item.created_at).toLocaleString()
+          ? new Date(item.created_at).toLocaleString('en-US', { hour12: false })
           : '-',
       };
     });
@@ -184,10 +184,12 @@ onMounted(() => {
   <div class="page-wrap">
     <div class="content-card">
       <div class="page-title">
-        <div class="title-bar"></div>
-        <div class="title-text">
+        <span class="page-title__icon" aria-hidden="true">
+          <el-icon :size="24"><Search /></el-icon>
+        </span>
+        <div class="page-title__copy">
           <div class="title-main">Violation Query</div>
-          <div class="title-sub">Full Violation Search & Analysis</div>
+          <div class="title-sub">Full Violation Search &amp; Analysis</div>
         </div>
       </div>
 
@@ -255,8 +257,6 @@ onMounted(() => {
         <el-table
           :data="tableData"
           v-loading="isLoading"
-          border
-          stripe
           style="width: 100%"
           class="custom-table"
         >
@@ -359,41 +359,24 @@ onMounted(() => {
   background: #f5f7fb;
   padding: 18px;
   min-height: calc(100vh - 36px);
+  max-width: 1400px;
+  margin-inline: auto;
 }
+/* Grouping shell only - the sections below carry the surfaces. */
 .content-card {
-  background: #fff;
-  border-radius: 10px;
-  padding: 24px;
-  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.08);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
-.page-title {
-  display: flex;
-  gap: 12px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid #eef2f7;
-  margin-bottom: 20px;
-}
-.title-bar {
-  width: 4px;
-  height: 24px;
-  background: #409eff;
-  border-radius: 2px;
-  margin-top: 4px;
-}
-.title-main {
-  font-size: 20px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-.title-sub {
-  margin-top: 2px;
-  font-size: 13px;
-  color: #909399;
-}
+/* Filters are a recessed tool area. */
 .query-card {
-  margin-bottom: 20px;
-  padding-bottom: 10px;
-  border-bottom: 1px dashed #eef2f7;
+  margin-bottom: 18px;
+  padding: 16px 18px 0;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
 }
 .btn-col {
   display: flex;
@@ -416,18 +399,41 @@ onMounted(() => {
   font-size: 15px;
   margin: 0 2px;
 }
+/* The table is the PANEL surface. */
 .custom-table {
-  border-radius: 4px;
   overflow: hidden;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.custom-table :deep(.el-table__cell) {
+  border-right: none;
+}
+.custom-table :deep(th.el-table__cell) {
+  height: 40px;
+  color: #64748b;
+  background: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+.custom-table :deep(td.el-table__cell) {
+  padding: 11px 0;
+  color: #334155;
+  font-size: 13px;
+  line-height: 20px;
+}
+.custom-table :deep(.el-table__row:hover > td.el-table__cell) {
+  background: #f8fafc;
 }
 .task-link {
   font-family: monospace;
   font-size: 13px;
 }
 .pagination-bar {
-  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+  padding: 14px 4px 0;
 }
 .font-bold {
   font-weight: 700;
@@ -438,5 +444,55 @@ onMounted(() => {
 :deep(.el-form-item__label) {
   padding-bottom: 4px;
   font-weight: 500;
+}
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 92px;
+  padding: 4px 0 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e2e8f0;
+}
+.page-title__icon {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: #0e7490;
+  background: #ecfeff;
+  border: 1px solid #c8eaf0;
+  border-radius: 8px;
+}
+.page-title__copy { min-width: 0; }
+.title-main {
+  margin: 0;
+  color: #0f172a;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+}
+.title-sub {
+  margin: 5px 0 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 20px;
+}
+@media (max-width: 1024px) {
+  .page-wrap { padding: 14px; }
+  .content-card { padding: 16px; }
+  .page-title { align-items: flex-start; flex-wrap: wrap; }
+  .query-card { padding: 14px 14px 0; }
+}
+@media (max-width: 768px) {
+  .page-wrap { padding: 12px; }
+  .content-card { padding: 14px 12px; }
+  .page-title { align-items: flex-start; flex-wrap: wrap; }
+  .title-main { font-size: 24px; }
+  .page-title__icon { width: 40px; height: 40px; border-radius: 12px; }
+  .query-actions { flex-wrap: wrap; }
+  .pagination-bar { justify-content: center; }
 }
 </style>

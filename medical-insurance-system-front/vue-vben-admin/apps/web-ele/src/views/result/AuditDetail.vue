@@ -887,7 +887,6 @@ const decisionNarrative = (v: ViolationItem) => {
         <div class="title-left">
           <span class="detail-header-icon" aria-hidden="true"><ClipboardCheck :size="24" :stroke-width="1.75" /></span>
           <div class="title-text">
-            <div class="detail-eyebrow">RULEFLOW / EXECUTION</div>
             <h1 class="page-title">Audit Result Detail</h1>
             <div class="sub-info">
               <span class="sub-item">Task: {{ taskId }}</span>
@@ -980,7 +979,7 @@ const decisionNarrative = (v: ViolationItem) => {
               :aria-pressed="selectedViolation?.id === v.id" @click="selectViolation(v)"
             >
               <span class="rule-title">{{ getViolationName(v) }}</span>
-              <span class="list-meta"><span class="list-category">{{ formatRuleType(v.rule?.type) }}</span><span class="list-status" :class="`list-status--${decisionStatus(v).toLowerCase().replaceAll(' ', '-')}`">{{ decisionStatus(v) }}</span></span>
+              <span class="list-meta"><span class="rule-type">{{ formatRuleType(v.rule?.type) }}</span><span class="list-status" :class="`list-status--${decisionStatus(v).toLowerCase().replaceAll(' ', '-')}`">{{ decisionStatus(v) }}</span></span>
               <span class="list-reason">{{ shortReason(v) }}</span>
             </button>
             <ElEmpty
@@ -1001,28 +1000,33 @@ const decisionNarrative = (v: ViolationItem) => {
           </div>
           <div v-else-if="!recordVisible" class="evidence-content">
             <div class="finding-header">
-              <div>
+              <div class="finding-header__main">
                 <h2>{{ getViolationName(selectedViolation) }}</h2>
-                <div class="finding-category">{{ formatRuleType(selectedViolation.rule?.type) }}</div>
+                <span class="rule-type">{{ formatRuleType(selectedViolation.rule?.type) }}</span>
               </div>
               <span class="status-label" :class="decisionStatus(selectedViolation) === 'Needs review' ? 'status-review' : decisionStatus(selectedViolation) === 'Violation' ? 'status-violation' : 'status-neutral'">{{ decisionStatus(selectedViolation) }}</span>
             </div>
 
-            <section class="decision-section">
-              <h3>Inspection Decision</h3>
+            <section class="decision-section detail-section">
+              <h3 class="detail-section__title">Inspection Decision</h3>
+              <div class="detail-section__body">
               <div class="decision-summary" :class="{ 'decision-summary--review': decisionStatus(selectedViolation) === 'Needs review' }">
-                <strong>{{ decisionStatus(selectedViolation) === 'Violation' ? 'Violation detected' : decisionStatus(selectedViolation) }}</strong>
-                <p>{{ decisionNarrative(selectedViolation) }}</p>
+                <div class="decision-summary__text">
+                  <strong>{{ decisionStatus(selectedViolation) === 'Violation' ? 'Violation detected' : decisionStatus(selectedViolation) }}</strong>
+                  <p>{{ decisionNarrative(selectedViolation) }}</p>
+                </div>
                 <ElButton v-if="unmatchedDiagnosisCondition && diagnosisLocation(unmatchedDiagnosisCondition)" link type="primary" @click="viewDiagnosisRecords(unmatchedDiagnosisCondition)">View diagnosis records</ElButton>
               </div>
               <div v-if="showReviewerFeedback" class="reviewer-feedback-callout">
                 <div><strong>Is this assessment correct?</strong><span>Submit clinical feedback when the policy or medical evidence needs review.</span></div>
                 <ElButton type="primary" plain @click="openFeedback">Provide feedback</ElButton>
               </div>
+              </div>
             </section>
 
-            <section v-if="isRestrictedMedication(selectedViolation) && eligibilityBranches.length" class="eligibility-section">
-              <h3>Eligibility Assessment</h3>
+            <section v-if="isRestrictedMedication(selectedViolation) && eligibilityBranches.length" class="eligibility-section detail-section">
+              <h3 class="detail-section__title">Eligibility Assessment</h3>
+              <div class="detail-section__body">
               <p class="evidence-muted">Each pathway is shown from the compiled rule logic. Conditions that were not executed are marked as Not evaluated.</p>
               <div v-for="branch in eligibilityBranches" :key="branch.id" class="eligibility-branch">
                 <div class="eligibility-branch__heading">
@@ -1034,6 +1038,7 @@ const decisionNarrative = (v: ViolationItem) => {
                   <span class="eligibility-atom__description">{{ englishText(atom.description) || 'Condition description unavailable' }}</span>
                   <span class="eligibility-atom__id">{{ atom.id }} · {{ atom.status }}</span>
                 </div>
+              </div>
               </div>
             </section>
 
@@ -1047,8 +1052,9 @@ const decisionNarrative = (v: ViolationItem) => {
               </div>
             </section>
 
-            <section class="support-section">
-              <h3>{{ evidenceSectionTitle }} <span v-if="groupedEvidence.records.length">— {{ groupedEvidence.records.length }} record{{ groupedEvidence.records.length === 1 ? '' : 's' }}</span></h3>
+            <section class="support-section detail-section">
+              <h3 class="detail-section__title">{{ evidenceSectionTitle }} <span v-if="groupedEvidence.records.length">— {{ groupedEvidence.records.length }} record{{ groupedEvidence.records.length === 1 ? '' : 's' }}</span></h3>
+              <div class="detail-section__body">
               <div v-for="check in unmatchedDiagnosisChecks" :key="check.id" class="diagnosis-not-found">
                 <div>
                   <strong>Required diagnosis not found</strong>
@@ -1077,20 +1083,25 @@ const decisionNarrative = (v: ViolationItem) => {
                 <ElButton v-if="evidenceLocation(entry) !== null" link type="primary" @click="viewEvidenceInRecord(entry)">View in Medical Record</ElButton>
               </div>
               <p v-if="!groupedEvidence.records.length && !groupedEvidence.ungrouped.length" class="evidence-muted">No evidence excerpts were saved for this result.</p>
+              </div>
             </section>
 
             <details v-if="selectedViolation.audit_evidence" class="logic-details">
               <summary>Decision Logic</summary>
               <div v-for="condition in decisionConditions" :key="condition.id" class="logic-row">
-                <strong>{{ conditionHeading(condition) }} <span>· {{ condition.id }}</span></strong>
-                <p>{{ englishText(condition.normalized_constraint) || 'Condition description unavailable' }}</p>
-                <p>{{ isUnmatchedDiagnosis(condition) ? 'No matching diagnosis was found in the diagnosis records checked.' : condition.status === 'insufficient_evidence' ? 'Insufficient evidence to determine whether this condition is satisfied.' : englishText(condition.reason) || 'No detailed reason was saved.' }}</p>
-                <div v-if="condition.searched_paths?.length" class="evidence-muted">Sources checked: {{ [...new Set(condition.searched_paths.map(sourceDisplayName))].join(', ') }}</div>
+                <div class="logic-row__text">
+                  <strong>{{ conditionHeading(condition) }} <span>· {{ condition.id }}</span></strong>
+                  <p>{{ englishText(condition.normalized_constraint) || 'Condition description unavailable' }}</p>
+                  <p>{{ isUnmatchedDiagnosis(condition) ? 'No matching diagnosis was found in the diagnosis records checked.' : condition.status === 'insufficient_evidence' ? 'Insufficient evidence to determine whether this condition is satisfied.' : englishText(condition.reason) || 'No detailed reason was saved.' }}</p>
+                  <div v-if="condition.searched_paths?.length" class="evidence-muted">Sources checked: {{ [...new Set(condition.searched_paths.map(sourceDisplayName))].join(', ') }}</div>
+                </div>
                 <ElButton v-if="isUnmatchedDiagnosis(condition) && diagnosisLocation(condition)" link type="primary" @click="viewDiagnosisRecords(condition)">View diagnosis records</ElButton>
               </div>
               <div v-for="condition in supportingConditions" :key="`support-${condition.id}`" class="logic-row logic-row--muted">
-                <strong>{{ condition.id }} · {{ statusText(condition) }}</strong>
-                <p>{{ englishText(condition.normalized_constraint) || 'Condition description unavailable' }}</p>
+                <div class="logic-row__text">
+                  <strong>{{ condition.id }} · {{ statusText(condition) }}</strong>
+                  <p>{{ englishText(condition.normalized_constraint) || 'Condition description unavailable' }}</p>
+                </div>
               </div>
             </details>
             <details class="policy-details"><summary>View full policy rule</summary><p>{{ getRuleDescription(selectedViolation) === 'English translation unavailable' ? selectedViolation.rule?.description : getRuleDescription(selectedViolation) }}</p></details>
@@ -1124,8 +1135,8 @@ const decisionNarrative = (v: ViolationItem) => {
 .condition-policy { margin: 10px 0 0; color: #52677f; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }.condition-logic { margin-top: 16px; padding: 10px 12px; border-radius: 6px; background: #f5f7fa; color: #40556d; font-size: 13px; }.condition-logic p { margin: 6px 0 0; overflow-wrap: anywhere; }.condition-location-message--attention { color: #8b5811; background: #fff8e9; border-left: 3px solid #d99a2b; font-weight: 600; }
 .grid-layout { grid-template-columns: minmax(0, 3fr) minmax(0, 7fr) !important; }
 .panel, .evidence-content { min-width: 0; }
-.violation-card { display: flex; flex-direction: column; width: 100%; text-align: left; border-left: 4px solid transparent; }
-.violation-card.active { border-left-color: #409eff; }
+.violation-card { display: flex; flex-direction: column; width: 100%; text-align: left; border-left: 1px solid transparent; }
+.violation-card.active { border-left-color: #93c5fd; }
 .reviewer-feedback-callout { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-top:16px; padding:12px 14px; border:1px solid #bfdbfe; border-radius:8px; background:#eff6ff; }
 .reviewer-feedback-callout strong, .reviewer-feedback-callout span { display:block; }.reviewer-feedback-callout span { margin-top:3px; color:#58708d; font-size:13px; line-height:1.45; }
 .condition-record-layout .preview-panel { position:relative; }
@@ -1136,6 +1147,7 @@ const decisionNarrative = (v: ViolationItem) => {
 .list-category { margin-top: 5px; color: #667b95; font-size: 12px; }
 .list-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
 .list-meta .list-category { margin-top: 0; }
+.list-meta .rule-type { margin-top: 0; }
 .list-status { flex: none; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #eef4f7; color: #52677f; }
 .list-status--violation { background: #fef0f0; color: #b83232; }.list-status--needs-review { background: #fdf4df; color: #976400; }.list-status--compliant { background: #ecf9f0; color: #237a49; }
 .list-reason { margin-top: 8px; color: #465468; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
@@ -1175,6 +1187,22 @@ const decisionNarrative = (v: ViolationItem) => {
 .evidence-table { width: 100%; border-collapse: collapse; font-size: 13px; }.evidence-table th, .evidence-table td { padding: 7px 11px; text-align: left; border-top: 1px solid #edf1f5; vertical-align: top; overflow-wrap: anywhere; }.evidence-table th { width: 145px; color: #667b95; font-weight: 500; background: #fbfcfe; }.evidence-table td { color: #354458; }
 .evidence-value { display: flex; flex-direction: column; gap: 2px; }.evidence-value strong { color: #354458; font-weight: 500; }.evidence-value span { color: #7a8ba1; font-size: 12px; }
 .logic-details { margin-top: 18px; padding: 11px 13px; border-radius: 7px; background: #f7f9fc; color: #354458; }.logic-details summary { cursor: pointer; color: #4c6178; font-weight: 600; }.logic-row { padding: 10px 0; border-top: 1px solid #e4eaf1; }.logic-row:first-of-type { margin-top: 9px; }.logic-row strong { color: #3e536a; }.logic-row strong span { color: #71839a; font-weight: 500; }.logic-row p { margin: 4px 0; line-height: 1.45; }.logic-row--muted { color: #71839a; }
+/* The action is pinned to the far right and vertically centred, matching
+   the "Required diagnosis not found" block. The body is inset a further
+   14px so its text sits on the same left edge as every other level-3
+   text, and its buttons on the same right edge. The heading keeps the
+   block's own padding, so its marker stays where it always was. */
+.logic-details { padding: 11px 13px; }
+.logic-row {
+  margin-left: 14px;
+  margin-right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.logic-row__text { min-width: 0; flex: 1; }
+.logic-row > .el-button { flex: none; align-self: center; }
 .evidence-excerpt { margin-top: 8px; color: #354458; }.original-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .policy-details { border-top: 1px solid #e9edf2; margin-top: 18px; padding-top: 14px; color: #354458; overflow-wrap: anywhere; }
 .policy-details summary { color: #1675d1; cursor: pointer; }
@@ -1258,12 +1286,13 @@ const decisionNarrative = (v: ViolationItem) => {
 }
 .page-wrap--embedded { min-height: 0; padding: 0; background: transparent; gap: 0; }
 .page-wrap--embedded .page-body { min-height: 620px; }
+/* PANEL surface: white ground, hairline border, no shadow. */
 .page-header-card {
   background: #fff;
-  border-radius: 8px;
-  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
   padding: 20px 24px;
-  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.05);
+  box-shadow: none;
 }
 .title-row {
   display: flex;
@@ -1275,18 +1304,6 @@ const decisionNarrative = (v: ViolationItem) => {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.title-bar {
-  width: 4px;
-  height: 24px;
-  background: #409eff;
-  border-radius: 2px;
-}
-.page-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: #303133;
 }
 .sub-info {
   margin-left: 12px;
@@ -1361,14 +1378,15 @@ const decisionNarrative = (v: ViolationItem) => {
   min-height: 600px;
 }
 
+/* PANEL surface: white ground, hairline border, no shadow. */
 .panel {
   background: #fff;
-  border-radius: 8px;
-  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.05);
+  box-shadow: none;
 }
 .panel-header {
   height: 50px;
@@ -1421,10 +1439,11 @@ const decisionNarrative = (v: ViolationItem) => {
   transition: all 0.2s;
   background: #fff;
 }
+/* Hover lifts the surface tone, not the surface itself. */
 .violation-card:hover {
   border-color: #c6e2ff;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  transform: none;
+  box-shadow: none;
 }
 .violation-card.active {
   border-color: #409eff;
@@ -1563,21 +1582,20 @@ const decisionNarrative = (v: ViolationItem) => {
 .title-row { min-height: 80px; margin: 0; }
 .title-left { gap: 18px; }
 .detail-header-icon { display: grid; flex: 0 0 48px; width: 48px; height: 48px; place-items: center; color: #1d4ed8; background: #eff6ff; border: 1px solid #d6e5fc; border-radius: 14px; }
-.detail-eyebrow { color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
-.page-title { margin: 4px 0 0; color: #0f172a; font-size: 30px; font-weight: 650; line-height: 1.27; }
-.sub-info { gap: 8px; margin: 5px 0 0; padding: 0; color: #64748b; background: transparent; font-size: 13px; }
+.page-title { margin: 0; color: #0f172a; font-size: 28px; font-weight: 650; line-height: 1.18; letter-spacing: -0.015em; }
+.sub-info { gap: 8px; margin: 5px 0 0; padding: 0; color: #475569; background: transparent; font-size: 13px; line-height: 20px; }
 .dot { color: #94a3b8; }
 .back-btn { min-height: 40px; padding: 0 14px; color: #475569; border-color: #cbd5e1; border-radius: 8px; }
 .grid-layout { grid-template-columns: minmax(300px, 38fr) minmax(0, 62fr) !important; gap: 24px; min-height: 600px; }
 .panel { border-color: #e2e8f0; border-radius: 12px; box-shadow: none; }
 .panel-header { height: auto; min-height: 56px; padding: 12px 18px; background: #fff; border-bottom-color: #e2e8f0; }
-.panel-title { color: #0f172a; font-size: 16px; font-weight: 600; line-height: 24px; }
+.panel-title { color: #0f172a; font-size: 15px; font-weight: 600; line-height: 22px; }
 .panel-title .el-icon { color: #1d4ed8; }
 .panel-badge { min-width: 24px; height: 24px; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; font-size: 12px; }
 .list-content { padding: 10px; background: #fff; }
 .violation-card { margin: 0 0 6px; padding: 14px; background: #fff; border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 8px; box-shadow: none; transition: background .14s ease, border-color .14s ease; }
 .violation-card:hover { background: #f8fafc; border-color: #e2e8f0; transform: none; box-shadow: none; }
-.violation-card.active { background: #eff6ff; border-color: #bfdbfe; border-left-color: #2563eb; box-shadow: none; }
+.violation-card.active { background: #eff6ff; border-color: #93c5fd; border-left-color: #93c5fd; box-shadow: none; }
 .rule-title { color: #0f172a; font-size: 14px; line-height: 21px; }
 .list-category, .list-reason { color: #64748b; }
 .list-status, .status-label, .branch-status { border-radius: 6px; }
@@ -1585,7 +1603,7 @@ const decisionNarrative = (v: ViolationItem) => {
 .list-status--needs-review, .status-review, .branch-status--needs-review { color: #92400e; background: #fffbeb; }
 .list-status--compliant, .branch-status--eligible { color: #15803d; background: #f0fdf4; }
 .condition-panel__body { padding: 18px; }
-.condition-panel__body h2 { color: #0f172a; font-size: 19px; line-height: 28px; font-weight: 600; }
+.condition-panel__body h2 { color: #0f172a; font-size: 15px; line-height: 22px; font-weight: 600; }
 .condition-policy { margin-top: 10px; padding: 12px 14px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 14px; line-height: 22px; }
 .condition-decision { padding: 11px 14px; color: #991b1b; background: #fef2f2; border-left: 3px solid #dc2626; border-radius: 6px; font-size: 14px; line-height: 22px; }
 .condition-decision--review { color: #92400e; background: #fffbeb; border-left-color: #d97706; }
@@ -1610,13 +1628,253 @@ const decisionNarrative = (v: ViolationItem) => {
 .line-item { border-radius: 3px; }
 .render-area :deep(mark.hl) { padding: 1px 2px; color: #78350f; background: #fef08a; border-radius: 3px; box-shadow: 0 0 0 1px #facc15; font-weight: 600; }
 .evidence-content { padding: 20px; }
-.finding-header h2 { color: #0f172a; font-size: 20px; line-height: 28px; }
+/* ---------------------------------------------------------------
+   Finding Details hierarchy
+   ---------------------------------------------------------------
+   Level 1  Rule name      -> largest type on the card
+   Level 2  Section title  -> one step smaller, governs its content
+   Level 3  Body content   -> never larger than the level above
+
+   Each level-2 section is a tinted block so the sub-title clearly
+   owns the content below it. The three blocks share one gap so the
+   vertical rhythm reads as even.
+   --------------------------------------------------------------- */
+/* The rule-type chip and the decision badge must share one optical
+   baseline, so both are centred against the rule name's line box. */
+.finding-header {
+  align-items: center;
+}
+.finding-header__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.finding-header h2 {
+  color: #0f172a;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.finding-header .rule-type {
+  flex: none;
+  align-self: center;
+}
+.finding-header .status-label {
+  flex: none;
+  align-self: center;
+}
+.detail-section {
+  margin-top: 20px;
+}
+.detail-section__title {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0 0 10px;
+  color: #334155;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 21px;
+}
+/* The generic section h3 rules are more specific, so restate the margin
+   here to keep every level-2 title at the same distance from its body. */
+.decision-section.detail-section > .detail-section__title,
+.eligibility-section.detail-section > .detail-section__title,
+.support-section.detail-section > .detail-section__title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 21px;
+}
+.detail-section__title span {
+  color: #64748b;
+  font-weight: 500;
+}
+.detail-section__body {
+  padding: 12px 14px;
+  /* No border: the tinted ground alone separates the block. The ground is
+     kept light so the inner cards (white, hairline-framed) read as objects
+     sitting on top of it rather than dissolving into it. */
+  background: #f8fafc;
+  border: 0;
+  border-radius: 4px;
+}
+/* Inside a block the first element must not double the top padding. */
+.detail-section__body > :first-child {
+  margin-top: 0;
+}
+.detail-section__body > .evidence-muted {
+  margin-top: 0;
+  margin-bottom: 10px;
+}
+.detail-section__body .eligibility-branch:first-of-type,
+.detail-section__body .evidence-table-wrap:first-of-type,
+.detail-section__body .diagnosis-not-found:first-of-type {
+  margin-top: 0;
+}
+/* The three level-2 blocks share one vertical gap. */
+.detail-section + .detail-section {
+  margin-top: 16px;
+}
+/* Level-3 content stays below the level-2 title in size. */
+.detail-section__body,
+.detail-section__body p,
+.detail-section__body .decision-summary,
+.detail-section__body .decision-summary strong {
+  font-size: 13.5px;
+  line-height: 22px;
+}
+.detail-section__body .decision-summary {
+  margin-top: 0;
+  padding: 11px 13px;
+  /* The action sits at the far right, vertically centred - the same
+     treatment as the "Required diagnosis not found" block below. */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.detail-section__body .decision-summary__text {
+  min-width: 0;
+}
+.detail-section__body .decision-summary .el-button {
+  flex: none;
+}
+.detail-section__body .decision-summary p {
+  margin-top: 4px;
+}
+.detail-section__body .eligibility-branch {
+  margin-top: 10px;
+  /* The branch sits ON the ground, so it gets a white surface plus a
+     deeper heading band - otherwise it dissolves into the ground. */
+  background: #fff;
+}
+.detail-section__body .eligibility-branch__heading {
+  font-size: 13.5px;
+  background: #f1f5f9;
+}
+.detail-section__body .evidence-table-wrap {
+  background: #fff;
+}
+.detail-section__body .evidence-table-head {
+  background: #f1f5f9;
+}
+.detail-section__body .eligibility-atom {
+  font-size: 13.5px;
+  line-height: 21px;
+}
+.detail-section__body .evidence-table-wrap,
+.detail-section__body .diagnosis-not-found {
+  margin-top: 10px;
+}
+.detail-section__body .evidence-table th,
+.detail-section__body .evidence-table td {
+  font-size: 13.5px;
+  line-height: 21px;
+}
+.detail-section__body .evidence-value strong {
+  font-size: 13.5px;
+}
+.detail-section__body .evidence-value span {
+  font-size: 12.5px;
+}
+.detail-section__body .reviewer-feedback-callout {
+  margin-top: 10px;
+}
+/* ---------------------------------------------------------------
+   Decision Logic / View full policy rule
+   These two are level-2 headings themselves (not level-3 content),
+   so their type matches the other section titles and the text they
+   govern stays one step below.
+   --------------------------------------------------------------- */
+.logic-details > summary,
+.policy-details > summary {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 21px;
+  color: #334155;
+}
+.logic-details > summary {
+  color: #1d4ed8;
+}
+.policy-details > summary {
+  color: #1d4ed8;
+}
+/* The body under each of these headings never exceeds the heading. */
+.logic-row strong,
+.logic-row p,
+.logic-row .evidence-muted,
+.policy-details p {
+  font-size: 13.5px;
+  line-height: 22px;
+}
+/* The condition name ("Required diagnosis not found · A1") is the heading
+   of its own row, so it takes the level-2 size. */
+.logic-row > .logic-row__text > strong {
+  font-size: 15px;
+  line-height: 22px;
+  color: #334155;
+}
+.logic-row strong {
+  font-weight: 600;
+}
+.logic-row strong span {
+  font-weight: 500;
+}
+/* Even vertical rhythm between the heading and its content. */
+.logic-details > summary {
+  margin-bottom: 10px;
+}
+.logic-row {
+  padding: 12px 0;
+}
+.logic-row:first-of-type {
+  margin-top: 0;
+}
+.logic-row p {
+  /* The two body lines sit tight together - they are one thought split
+     across two sentences, not two separate paragraphs. */
+  margin: 2px 0;
+}
+/* The block's last line must not push its own margin into the padding,
+   or the space below the text grows past the space above it. */
+.logic-row__text > :last-child {
+  margin-bottom: 0;
+}
+.policy-details {
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.policy-details > summary {
+  margin-bottom: 10px;
+}
+.policy-details p {
+  /* The rule text aligns with every other level-3 text on the card. */
+  margin: 0 27px;
+}
+/* When collapsed the block must still hold its own title centred in the
+   grey ground - the open-state gap must not leak into the closed state. */
+.logic-details:not([open]) > summary,
+.policy-details:not([open]) > summary {
+  margin-bottom: 0;
+}
+.logic-details:not([open]) {
+  padding-top: 11px;
+  padding-bottom: 11px;
+}
+.policy-details:not([open]) {
+  padding-bottom: 16px;
+}
 .finding-category { color: #64748b; }
 .decision-summary { padding: 12px 14px; color: #334155; background: #fef2f2; border-left-color: #dc2626; border-radius: 6px; line-height: 22px; }
 .decision-summary--review { background: #fffbeb; border-left-color: #d97706; }
 .finding-metrics { border-color: #e2e8f0; border-radius: 8px; }
 .metric-item { padding: 12px 16px; color: #64748b; border-right-color: #e2e8f0; }
-.metric-item strong { color: #0f172a; font-size: 18px; }
+.metric-item strong { color: #0f172a; font-size: 26px; font-weight: 600; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .evidence-table-wrap, .evidence-record { border-color: #e2e8f0; border-radius: 9px; background: #fff; }
 .evidence-table-head { padding: 10px 12px; color: #475569; background: #f8fafc; }
 .evidence-table th, .evidence-table td { padding: 10px 12px; border-top-color: #e2e8f0; line-height: 20px; }
@@ -1625,9 +1883,21 @@ const decisionNarrative = (v: ViolationItem) => {
 .evidence-record__source { color: #1d4ed8; font-size: 12px; }
 .evidence-record__text { font-size: 14px; line-height: 22px; }
 .evidence-excerpt, .original-text { color: #334155; line-height: 22px; }
+/* Both collapsibles share one heading treatment: same size and weight.
+   The blue is the original link colour - these read as expandable links,
+   not as plain section headings. */
 .policy-details, .logic-details { border-color: #e2e8f0; }
-.policy-details summary, .logic-details summary { color: #1d4ed8; }
+.policy-details > summary, .logic-details > summary { color: #1d4ed8; font-weight: 600; }
 @media (max-width: 1024px) { .grid-layout { grid-template-columns: minmax(0, 1fr) !important; height: auto !important; } }
 @media (max-width: 640px) { .page-title { font-size: 24px; } .title-row { align-items: flex-start; flex-wrap: wrap; gap: 12px; } .sub-info { flex-wrap: wrap; } .panel-header { padding: 12px 14px; } .condition-panel__body, .evidence-content { padding: 14px; } }
 @media (prefers-reduced-motion: reduce) { .violation-card { transition: none; } }
+@media (max-width: 768px) {
+  .page-title { font-size: 24px; }
+  .title-row { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+  .sub-info { flex-wrap: wrap; }
+  .panel-header { padding: 12px 14px; }
+  .condition-panel__body, .evidence-content { padding: 14px; }
+  .metric-item { flex: 1 1 50%; border-right: 0; }
+  .finding-header { flex-wrap: wrap; }
+}
 </style>

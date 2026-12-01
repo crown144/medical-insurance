@@ -261,6 +261,33 @@ function triggerFileSelect() {
 const isSelectedPdf = computed(() => selectedFile.value?.type === 'application/pdf' ||
   selectedFile.value?.name.toLowerCase().endsWith('.pdf'));
 
+/* Format pills are derived from the accepted-extension list so the dropzone
+   states exactly what the validator will accept. */
+const formatPills = computed(() => ALLOWED_EXTS.map((ext) => ext.toUpperCase()));
+
+const isDragging = ref(false);
+const selectedFileExt = computed(() => {
+  const name = selectedFile.value?.name || '';
+  return name.includes('.') ? name.split('.').pop()!.toUpperCase() : '';
+});
+
+function onDragOver(event: DragEvent) {
+  event.preventDefault();
+  isDragging.value = true;
+}
+
+function onDragLeave(event: DragEvent) {
+  event.preventDefault();
+  isDragging.value = false;
+}
+
+function onDrop(event: DragEvent) {
+  event.preventDefault();
+  isDragging.value = false;
+  const file = event.dataTransfer?.files?.[0];
+  if (file) validateAndSelect(file);
+}
+
 function clearPreview() {
   if (previewUrl.value) {
     URL.revokeObjectURL(previewUrl.value);
@@ -268,10 +295,7 @@ function clearPreview() {
   }
 }
 
-function onFileChange(e: Event) {
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
+function validateAndSelect(file: File): boolean {
   const ext = file.name.includes('.')
     ? file.name.split('.').pop()!.toLowerCase()
     : '';
@@ -279,17 +303,23 @@ function onFileChange(e: Event) {
     ElMessage.error(
       `Unsupported file type. Please upload a ${ALLOWED_EXTS.join(' / ')} file.`,
     );
-    input.value = '';
-    return;
+    return false;
   }
   if (file.size > MAX_FILE_SIZE) {
     ElMessage.error('File is too large. Maximum size is 50 MB.');
-    input.value = '';
-    return;
+    return false;
   }
   clearPreview();
   selectedFile.value = file;
   if (ext === 'pdf') previewUrl.value = URL.createObjectURL(file);
+  return true;
+}
+
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  if (!validateAndSelect(file)) input.value = '';
 }
 
 function validateForm(): boolean {
@@ -641,7 +671,6 @@ onUnmounted(() => {
       <header class="page-title">
         <span class="page-title__icon" aria-hidden="true"><FileSearch :size="24" :stroke-width="1.75" /></span>
         <div class="title-copy">
-          <div class="page-title__eyebrow">RULEFLOW / {{ isHospitalUpload ? 'POLICY INTAKE' : 'DISCOVERY' }}</div>
           <h1 class="title-main">{{ isHospitalUpload ? 'Policy Upload' : 'Rule Discovery' }}</h1>
           <p class="title-sub">{{ isHospitalUpload ? 'Upload policy documents and add suitable rules to the audit library.' : 'Turn policy documents into reviewable, traceable rules.' }}</p>
         </div>
@@ -652,14 +681,33 @@ onUnmounted(() => {
         <el-tab-pane :label="isHospitalUpload ? 'Upload Policy' : 'Upload & Convert'" name="upload">
           <div class="upload-panel">
             <div class="upload-panel__heading"><span class="section-icon"><FileText :size="18" aria-hidden="true" /></span><div><strong>Policy Document</strong><p>Upload a policy file to extract rules and inspect their source.</p></div></div>
-            <div class="upload-box" role="button" tabindex="0" aria-label="Choose a policy document" @click="triggerFileSelect" @keydown.enter.prevent="triggerFileSelect" @keydown.space.prevent="triggerFileSelect">
+            <div
+              class="upload-box"
+              :class="{ 'is-dragging': isDragging, 'has-file': !!selectedFile }"
+              role="button"
+              tabindex="0"
+              aria-label="Choose a policy document"
+              @click="triggerFileSelect"
+              @keydown.enter.prevent="triggerFileSelect"
+              @keydown.space.prevent="triggerFileSelect"
+              @dragover="onDragOver"
+              @dragleave="onDragLeave"
+              @drop="onDrop"
+            >
               <span class="upload-icon"><Upload :size="24" :stroke-width="1.75" aria-hidden="true" /></span>
               <div v-if="selectedFile" class="upload-file">
-                <strong>{{ selectedFile.name }}</strong><span>{{ formatFileSize(selectedFile.size) }} · Ready to convert</span>
+                <span class="file-badge">{{ selectedFileExt }}</span>
+                <strong>{{ selectedFile.name }}</strong>
+                <span class="file-ready"><span class="file-ready__dot" aria-hidden="true" />{{ formatFileSize(selectedFile.size) }} · Ready to convert</span>
               </div>
               <div v-else class="upload-hint">
-                <strong>Choose a policy file</strong><span>PDF or Excel · Up to 50 MB</span>
+                <strong>Choose a policy file</strong>
+                <span>Drag &amp; drop, or browse</span>
+                <span class="format-pills">
+                  <span v-for="fmt in formatPills" :key="fmt" class="format-pill">{{ fmt }}</span>
+                </span>
               </div>
+              <span class="upload-compliance">Max 50 MB · Encrypted at rest · Audit logged</span>
               <input
                 ref="fileInputRef"
                 type="file"
@@ -916,7 +964,7 @@ onUnmounted(() => {
               />
               <el-table-column prop="created_at" label="Created At" width="170">
                 <template #default="{ row }">
-                  {{ new Date(row.created_at).toLocaleString() }}
+                  {{ new Date(row.created_at).toLocaleString('en-US', { hour12: false }) }}
                 </template>
               </el-table-column>
               <el-table-column
@@ -1008,18 +1056,16 @@ onUnmounted(() => {
   --el-tag-text-color: #7551b8;
 }
 
+/* The live definition of the page shell lives further down, next to the
+   rest of the workspace styles. This earlier copy only carried the
+   gradient and a shadowed card; both are gone. */
 .page-wrap {
   box-sizing: border-box;
   min-height: calc(100vh - 36px);
   padding: 18px;
-  background: linear-gradient(135deg, #f4f7fc 0%, #f8fbff 52%, #f3f7fd 100%);
 }
 .content-card {
   padding: 20px 20px 18px;
-  background: #fff;
-  border: 1px solid #e7edf7;
-  border-radius: 14px;
-  box-shadow: 0 12px 32px rgb(35 70 120 / 8%);
 }
 .page-title {
   display: flex;
@@ -1029,27 +1075,9 @@ onUnmounted(() => {
   margin-bottom: 14px;
   border-bottom: 1px solid #eef2f7;
 }
-.title-bar {
-  width: 4px;
-  height: 18px;
-  margin-top: 3px;
-  background: linear-gradient(180deg, #4f8df7, #285bbf);
-  border-radius: 3px;
-}
 .title-copy {
   flex: 1;
   min-width: 0;
-}
-.title-main {
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: #1f2d3d;
-}
-.title-sub {
-  margin-top: 4px;
-  font-size: 13px;
-  color: #8a94a6;
 }
 .main-tabs {
   box-shadow: none;
@@ -1303,12 +1331,11 @@ onUnmounted(() => {
 /* Match the Rule Compilation workspace while keeping Discovery's source color. */
 .page-wrap { --rf-ink:#0f172a; --rf-muted:#64748b; --rf-line:#e2e8f0; box-sizing:border-box; padding:24px clamp(16px,2vw,32px) 40px; color:var(--rf-ink); background:#f5f7fb; }
 .content-card { padding:0; background:transparent; border:0; border-radius:0; box-shadow:none; }
-.page-title { gap:18px; align-items:center; min-height:108px; padding:8px 0 20px; margin-bottom:20px; border-bottom:1px solid #dfe5ef; }
-.page-title__icon { display:grid; flex:0 0 48px; width:48px; height:48px; place-items:center; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:14px; }
+.page-title { gap:16px; align-items:center; min-height:92px; padding:4px 0 18px; margin-bottom:20px; border-bottom:1px solid #e2e8f0; }
+.page-title__icon { display:grid; flex:0 0 40px; width:40px; height:40px; place-items:center; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:8px; }
 .title-copy { min-width:0; }
-.page-title__eyebrow { color:#64748b; font-size:11px; font-weight:700; letter-spacing:.08em; }
-.title-main { margin:4px 0 0; color:#0f172a; font-size:30px; font-weight:650; line-height:1.27; }
-.title-sub { margin:5px 0 0; color:#475569; font-size:14px; line-height:1.57; }
+.title-main { margin:0; color:#0f172a; font-size:28px; font-weight:650; line-height:1.18; letter-spacing:-.015em; }
+.title-sub { margin:5px 0 0; color:#475569; font-size:13px; line-height:20px; }
 .header-action { min-height:40px; margin-left:auto; padding:0 14px; color:#475569; border-color:#cbd5e1; border-radius:8px; font-size:14px; }
 .header-action svg, .form-actions svg, .result-actions svg, .tab-header .el-button svg, .extracted-rules-table .el-button svg { flex:none; margin-right:7px; }
 .main-tabs { background:transparent; border:0; box-shadow:none; }
@@ -1318,19 +1345,28 @@ onUnmounted(() => {
 .main-tabs :deep(.el-tabs__item.is-active) { color:#1d4ed8; font-weight:600; }
 .main-tabs :deep(.el-tabs__active-bar) { height:2px; background:#2563eb; }
 .main-tabs :deep(.el-tabs__content) { overflow:visible; padding:0; }
-.upload-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:16px 20px; padding:20px; background:white; border:1px solid #dde4f0; border-radius:16px; box-shadow:0 4px 20px rgb(15 23 42 / 5%); }
+/* PANEL surface: white ground, hairline border, no shadow. */
+.upload-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:16px 20px; padding:20px; background:white; border:1px solid #e2e8f0; border-radius:10px; box-shadow:none; }
 .upload-panel:has(.upload-preview) { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
 .upload-panel__heading { display:flex; grid-column:1 / -1; gap:12px; align-items:center; padding-bottom:2px; }
 .upload-panel__heading strong { color:#0f172a; font-size:16px; font-weight:600; }
 .upload-panel__heading p { margin:3px 0 0; color:#64748b; font-size:13px; line-height:20px; }
 .section-icon { display:grid; flex:0 0 32px; width:32px; height:32px; place-items:center; color:#0e7490; background:#ecfeff; border-radius:8px; }
-.upload-box { width:100%; min-width:0; height:210px; padding:20px; gap:12px; background:#f8fafc; border:1px dashed #7c8ca3; border-radius:12px; transition:background 120ms ease,border-color 120ms ease,box-shadow 120ms ease; }
-.upload-box:hover, .upload-box:focus-visible { background:#f0f9fc; border-color:#0e7490; box-shadow:0 0 0 3px rgb(14 116 144 / 12%); transform:none; outline:0; }
+.upload-box { width:100%; min-width:0; height:210px; padding:20px; gap:12px; background:#f8fafc; border:1px dashed #8aa0bb; border-radius:8px; transition:background 120ms ease,border-color 120ms ease,border-style 120ms ease,box-shadow 120ms ease; }
+.upload-box:hover, .upload-box:focus-visible { background:#f0f9fc; border-color:#0e7490; border-style:solid; box-shadow:0 0 0 3px rgb(14 116 144 / 12%); transform:none; outline:none; }
+.upload-box.is-dragging { background:rgb(14 116 144 / 8%); border-color:#0e7490; border-style:solid; box-shadow:0 0 0 4px rgb(14 116 144 / 14%); }
+.upload-box.has-file { background:#fff; border-style:solid; border-color:#c8eaf0; }
+.format-pills { display:inline-flex; align-self:center; gap:6px; margin-top:2px; }
+.format-pill { padding:2px 8px; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:.04em; }
+.file-badge { display:inline-flex; align-self:center; padding:2px 8px; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:.04em; }
+.file-ready { display:inline-flex; align-items:center; gap:6px; align-self:center; }
+.file-ready__dot { width:7px; height:7px; border-radius:50%; background:#15803d; }
+.upload-compliance { align-self:center; color:#94a3b8; font-size:11px; letter-spacing:.01em; }
 .upload-icon { display:grid; width:48px; height:48px; place-items:center; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:12px; }
 .upload-hint, .upload-file { display:flex; flex-direction:column; gap:5px; max-width:100%; padding:0 12px; color:#475569; font-size:13px; line-height:20px; text-align:center; overflow-wrap:anywhere; word-break:normal; }
 .upload-hint strong, .upload-file strong { color:#0f172a; font-size:16px; font-weight:600; line-height:24px; }
 .upload-hint span, .upload-file span { color:#64748b; }
-.upload-preview { min-width:0; height:210px; border-color:#e2e8f0; border-radius:12px; box-shadow:none; }
+.upload-preview { min-width:0; height:210px; border-color:#e2e8f0; border-radius:8px; box-shadow:none; }
 .upload-preview__header { min-height:42px; padding:0 14px; color:#334155; background:#f8fafc; border-bottom-color:#e2e8f0; font-size:13px; }
 .upload-preview__header > span { display:inline-flex; gap:8px; align-items:center; }
 .upload-preview__header svg { color:#0e7490; }
@@ -1366,9 +1402,12 @@ onUnmounted(() => {
 .result-actions .el-button--primary { background:#2563eb; border-color:#2563eb; }
 .result-actions :deep(.el-select__wrapper) { min-height:36px; border-radius:8px; }
 .table-card { padding:0; overflow:hidden; background:#fff; border:1px solid #e2e8f0; border-radius:12px; }
-.table-card :deep(th.el-table__cell), .extracted-rules-table :deep(.el-table__header th.el-table__cell) { height:44px; color:#475569; background:#f8fafc; font-size:12px; font-weight:600; letter-spacing:0; }
-.table-card :deep(td.el-table__cell) { padding:12px 0; color:#334155; font-size:14px; line-height:22px; }
+/* Horizontal rules only - the vertical grid is noise in a dense table. */
+.table-card :deep(th.el-table__cell), .extracted-rules-table :deep(.el-table__header th.el-table__cell) { height:40px; color:#64748b; background:#f8fafc; font-size:11px; font-weight:600; letter-spacing:.01em; }
+.table-card :deep(td.el-table__cell) { padding:11px 0; color:#334155; font-size:13px; line-height:20px; }
 .table-card :deep(.el-table__row:hover > td.el-table__cell) { background:#f8fafc; }
+.table-card :deep(.el-table__cell) { border-right:none; }
+.table-card :deep(.el-table--border .el-table__inner-wrapper::after) { display:none; }
 .table-card :deep(.el-table__row td .cell) { white-space:normal; overflow-wrap:anywhere; }
 .object-name { max-width:100%; overflow:visible; color:#0f172a; font-size:14px; font-weight:600; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; }
 .condition-text { color:#334155; font-size:14px; line-height:22px; white-space:normal; overflow-wrap:anywhere; }
@@ -1389,43 +1428,28 @@ onUnmounted(() => {
 .empty-task :deep(.el-empty__description p) { color:#64748b; font-size:13px; }
 @media (prefers-reduced-motion:reduce) { .upload-box { transition:none; } }
 
-@media (max-width: 880px) {
+
+@media (max-width: 1024px) {
   .upload-panel:has(.upload-preview) { grid-template-columns:minmax(0,1fr); }
   .upload-panel__heading, .form-actions { grid-column:1; }
   .upload-box { height:190px; }
   .upload-preview { height:240px; }
   .result-actions { margin-left:0; }
+  .status-meta { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .page-title { align-items:flex-start; flex-wrap:wrap; }
   .title-main { font-size:24px; }
-  .header-action { margin-left:66px; }
-  .status-meta { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .page-title__icon { width:40px; height:40px; border-radius:12px; }
+  .header-action { margin-left:0; }
+  .upload-panel { flex-direction:column; }
+  .upload-box { flex-basis:auto; width:100%; }
+  .upload-preview { flex-basis:auto; width:100%; height:240px; }
+  .result-header { align-items:flex-start; flex-direction:column; gap:12px; }
+  .result-actions { flex-wrap:wrap; }
+  .status-meta { grid-template-columns:minmax(0,1fr); }
   .status-meta > span { padding:0 8px; }
   .status-meta strong { font-size:20px; }
   .result-actions .el-button { margin:0; }
-}
-
-@media (max-width: 880px) {
-  .upload-panel {
-    flex-direction: column;
-  }
-  .upload-box {
-    flex-basis: auto;
-    width: 100%;
-  }
-  .upload-preview {
-    flex-basis: auto;
-    width: 100%;
-    height: 240px;
-  }
-  .result-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .result-actions {
-    flex-wrap: wrap;
-  }
 }
 </style>

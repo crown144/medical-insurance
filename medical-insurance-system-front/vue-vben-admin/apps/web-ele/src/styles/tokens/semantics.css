@@ -1,0 +1,175 @@
+/**
+ * RuleFlow Design System — Layer 2: Semantic Tokens
+ *
+ * Purpose aliases. Nothing in this file may reference the component layer.
+ * Theme switching happens HERE only: the primitive layer never changes.
+ */
+
+:root {
+  /* ============ Surface ============ */
+  --rf-bg-canvas: hsl(var(--rf-color-canvas));
+  --rf-bg-surface: hsl(var(--rf-color-ink-0));
+  --rf-bg-subtle: hsl(var(--rf-color-ink-50));
+  --rf-bg-muted: hsl(var(--rf-color-ink-100));
+  --rf-bg-inverse: hsl(var(--rf-color-ink-900));
+  --rf-bg-overlay: hsl(222 47% 11% / 0.45);
+  --rf-bg-header: hsl(var(--rf-color-ink-0) / 0.96);
+  --rf-bg-sidebar: hsl(var(--rf-color-ink-0));
+
+  /* ---- Three depth layers -----------------------------------------
+     panel = content ground (white, 1px border, no shadow)
+     inset = tools / data / conditions (recessed grey)
+     --------------------------------------------------------------- */
+  --rf-bg-panel: hsl(var(--rf-color-panel));
+  --rf-bg-inset: hsl(var(--rf-color-inset));
+
+  /* ============ Text ============ */
+  --rf-text-primary: hsl(var(--rf-color-ink-900));
+  --rf-text-secondary: hsl(var(--rf-color-ink-600));
+  --rf-text-muted: hsl(var(--rf-color-ink-500));
+  --rf-text-disabled: hsl(var(--rf-color-ink-400));
+  --rf-text-inverse: hsl(var(--rf-color-ink-0));
+  --rf-text-link: hsl(var(--rf-color-navy-700));
+
+  /* ============ Border ============ */
+  --rf-border-default: hsl(var(--rf-color-ink-100));
+  --rf-border-strong: hsl(var(--rf-color-ink-200));
+  --rf-border-muted: hsl(var(--rf-color-ink-100) / 0.6);
+  --rf-border-inverse: hsl(var(--rf-color-ink-700));
+  --rf-border-selected: hsl(var(--rf-color-navy-300));
+
+  /* ============ Brand: Institutional Navy ============ */
+  --rf-brand-primary: hsl(var(--rf-color-navy-800));
+  --rf-brand-primary-hover: hsl(var(--rf-color-navy-700));
+  --rf-brand-primary-active: hsl(var(--rf-color-navy-900));
+  --rf-brand-primary-soft: hsl(var(--rf-color-navy-50));
+  --rf-brand-primary-soft-hover: hsl(var(--rf-color-navy-100));
+  --rf-brand-primary-border: hsl(var(--rf-color-navy-200));
+  --rf-brand-on-primary: hsl(var(--rf-color-ink-0));
+
+  /* ============ Brand: Clinical Teal ============ */
+  --rf-brand-clinical: hsl(var(--rf-color-teal-700));
+  --rf-brand-clinical-hover: hsl(var(--rf-color-teal-800));
+  --rf-brand-clinical-active: hsl(var(--rf-color-teal-900));
+  --rf-brand-clinical-soft: hsl(var(--rf-color-teal-50));
+  --rf-brand-clinical-soft-hover: hsl(var(--rf-color-teal-100));
+  --rf-brand-clinical-border: hsl(var(--rf-color-teal-200));
+  --rf-brand-on-clinical: hsl(var(--rf-color-ink-0));
+
+  /* ============ Status (non-negotiable) ============ */
+  --rf-status-violation: hsl(var(--rf-color-red-700)); /* #B91C1C */
+  --rf-status-violation-hover: hsl(var(--rf-color-red-800));
+  --rf-status-violation-soft: hsl(var(--rf-color-red-50));
+  --rf-status-violation-border: hsl(var(--rf-color-red-200));
+  --rf-status-violation-text: hsl(var(--rf-color-red-800));
+
+  --rf-status-review: hsl(var(--rf-color-amber-600)); /* #B45309 */
+  --rf-status-review-hover: hsl(var(--rf-color-amber-700));
+  --rf-status-review-soft: hsl(var(--rf-color-amber-50));
+  --rf-status-review-border: hsl(var(--rf-color-amber-200));
+  --rf-status-review-text: hsl(var(--rf-color-amber-800));
+
+  --rf-status-compliant: hsl(var(--rf-color-green-700)); /* #15803D */
+  --rf-status-compliant-hover: hsl(var(--rf-color-green-800));
+  --rf-status-compliant-soft: hsl(var(--rf-color-green-50));
+  --rf-status-compliant-border: hsl(var(--rf-color-green-200));
+  --rf-status-compliant-text: hsl(var(--rf-color-green-800));
+
+  --rf-status-neutral: hsl(var(--rf-color-ink-600));
+  --rf-status-neutral-soft: hsl(var(--rf-color-ink-50));
+  --rf-status-neutral-border: hsl(var(--rf-color-ink-100));
+  --rf-status-neutral-text: hsl(var(--rf-color-ink-700));
+
+  --rf-status-info: hsl(var(--rf-color-navy-600));
+  --rf-status-info-soft: hsl(var(--rf-color-navy-50));
+  --rf-status-info-border: hsl(var(--rf-color-navy-200));
+  --rf-status-info-text: hsl(var(--rf-color-navy-800));
+
+  /* ============ Focus & selection ============ */
+  --rf-focus-ring: hsl(var(--rf-color-navy-700));
+  --rf-focus-ring-width: 2px;
+  --rf-focus-ring-offset: 2px;
+  --rf-selection-bg: hsl(var(--rf-color-navy-100));
+  --rf-selection-text: hsl(var(--rf-color-ink-900));
+
+  /* ============ Chart / data visualisation ============ */
+  --rf-chart-1: hsl(var(--rf-color-navy-800));
+  --rf-chart-2: hsl(var(--rf-color-teal-700));
+  --rf-chart-3: hsl(var(--rf-color-navy-400));
+  --rf-chart-4: hsl(var(--rf-color-teal-400));
+  --rf-chart-5: hsl(var(--rf-color-ink-400));
+  --rf-chart-grid: hsl(var(--rf-color-ink-100));
+  --rf-chart-axis: hsl(var(--rf-color-ink-300));
+}
+
+/*
+ * Dark mode — structure reserved for Phase 2.
+ *
+ * Phase 1 ships light only (`preferences.theme.mode === 'light'` and
+ * `widget.themeToggle: false`), so this block is intentionally inert.
+ * It exists so that every semantic token has a defined dark counterpart and
+ * so no component ever needs to hardcode a surface colour.
+ */
+:root[data-theme='dark'] {
+  --rf-bg-canvas: hsl(var(--rf-color-ink-950));
+  --rf-bg-surface: hsl(var(--rf-color-ink-900));
+  --rf-bg-subtle: hsl(var(--rf-color-ink-800));
+  --rf-bg-panel: hsl(var(--rf-color-ink-900));
+  --rf-bg-inset: hsl(var(--rf-color-ink-800));
+  --rf-bg-muted: hsl(var(--rf-color-ink-700));
+  --rf-bg-header: hsl(var(--rf-color-ink-900) / 0.96);
+  --rf-bg-sidebar: hsl(var(--rf-color-ink-900));
+
+  --rf-text-primary: hsl(var(--rf-color-ink-50));
+  --rf-text-secondary: hsl(var(--rf-color-ink-300));
+  --rf-text-muted: hsl(var(--rf-color-ink-400));
+  --rf-text-disabled: hsl(var(--rf-color-ink-500));
+  --rf-text-link: hsl(var(--rf-color-navy-300));
+
+  --rf-border-default: hsl(var(--rf-color-ink-700));
+  --rf-border-strong: hsl(var(--rf-color-ink-600));
+  --rf-border-selected: hsl(var(--rf-color-navy-800));
+
+  --rf-brand-primary: hsl(var(--rf-color-navy-400));
+  --rf-brand-primary-hover: hsl(var(--rf-color-navy-300));
+  --rf-brand-primary-active: hsl(var(--rf-color-navy-200));
+  --rf-brand-primary-soft: hsl(var(--rf-color-navy-950));
+  --rf-brand-primary-soft-hover: hsl(var(--rf-color-navy-900));
+  --rf-brand-primary-border: hsl(var(--rf-color-navy-800));
+  --rf-brand-on-primary: hsl(var(--rf-color-ink-950));
+
+  --rf-brand-clinical: hsl(var(--rf-color-teal-400));
+  --rf-brand-clinical-hover: hsl(var(--rf-color-teal-300));
+  --rf-brand-clinical-active: hsl(var(--rf-color-teal-200));
+  --rf-brand-clinical-soft: hsl(var(--rf-color-teal-950));
+  --rf-brand-clinical-soft-hover: hsl(var(--rf-color-teal-900));
+  --rf-brand-clinical-border: hsl(var(--rf-color-teal-800));
+
+  --rf-status-violation: hsl(var(--rf-color-red-400));
+  --rf-status-violation-hover: hsl(var(--rf-color-red-300));
+  --rf-status-violation-soft: hsl(var(--rf-color-red-950));
+  --rf-status-violation-border: hsl(var(--rf-color-red-800));
+  --rf-status-violation-text: hsl(var(--rf-color-red-300));
+
+  --rf-status-review: hsl(var(--rf-color-amber-400));
+  --rf-status-review-hover: hsl(var(--rf-color-amber-300));
+  --rf-status-review-soft: hsl(var(--rf-color-amber-950));
+  --rf-status-review-border: hsl(var(--rf-color-amber-800));
+  --rf-status-review-text: hsl(var(--rf-color-amber-300));
+
+  --rf-status-compliant: hsl(var(--rf-color-green-400));
+  --rf-status-compliant-hover: hsl(var(--rf-color-green-300));
+  --rf-status-compliant-soft: hsl(var(--rf-color-green-950));
+  --rf-status-compliant-border: hsl(var(--rf-color-green-800));
+  --rf-status-compliant-text: hsl(var(--rf-color-green-300));
+
+  --rf-status-neutral: hsl(var(--rf-color-ink-300));
+  --rf-status-neutral-soft: hsl(var(--rf-color-ink-800));
+  --rf-status-neutral-border: hsl(var(--rf-color-ink-700));
+  --rf-status-neutral-text: hsl(var(--rf-color-ink-200));
+
+  --rf-status-info: hsl(var(--rf-color-navy-300));
+  --rf-status-info-soft: hsl(var(--rf-color-navy-950));
+  --rf-status-info-border: hsl(var(--rf-color-navy-800));
+  --rf-status-info-text: hsl(var(--rf-color-navy-300));
+}

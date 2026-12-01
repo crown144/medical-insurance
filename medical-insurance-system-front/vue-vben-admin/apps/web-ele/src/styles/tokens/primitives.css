@@ -1,0 +1,193 @@
+/**
+ * RuleFlow Design System — Layer 1: Primitive Tokens
+ *
+ * The ONLY place in the application where raw colour values may be written.
+ * Every value is stored as an HSL triplet (no `hsl()` wrapper) so that
+ * consumers can compose opacity: hsl(var(--rf-color-navy-800) / 40%).
+ *
+ * Brand anchors (do not add a third one):
+ *   navy-800 = #1E40AF  Institutional Navy  -> regulatory authority
+ *   teal-700 = #0E7490  Clinical Teal       -> clinical evidence context
+ *
+ * Status anchors (non-negotiable semantics):
+ *   red-700   = #B91C1C  Violation
+ *   amber-600 = #B45309  Needs Review
+ *   green-700 = #15803D  Compliant
+ */
+
+:root {
+  /* ============ Institutional Navy ============ */
+  --rf-color-navy-50: 214 100% 97%; /* #EFF6FF */
+  --rf-color-navy-100: 219 91% 88%; /* #DBEAFE */
+  --rf-color-navy-200: 214 100% 91%; /* #BFDBFE */
+  --rf-color-navy-300: 217 91% 78%; /* #93C5FD */
+  --rf-color-navy-400: 217 91% 69%; /* #60A5FA */
+  --rf-color-navy-500: 217 91% 60%; /* #3B82F6 */
+  --rf-color-navy-600: 221 83% 53%; /* #2563EB */
+  --rf-color-navy-700: 224 76% 48%; /* #1D4ED8 */
+  --rf-color-navy-800: 226 70% 40%; /* #1E40AF */
+  --rf-color-navy-900: 224 64% 33%; /* #1E3A8A */
+  --rf-color-navy-950: 226 57% 21%; /* #172554 */
+
+  /* ============ Clinical Teal ============ */
+  --rf-color-teal-50: 189 100% 97%; /* #ECFEFF */
+  --rf-color-teal-100: 188 86% 93%; /* #CFFAFE */
+  --rf-color-teal-200: 188 86% 89%; /* #A5F3FC */
+  --rf-color-teal-300: 192 90% 88%; /* #67E8F9 */
+  --rf-color-teal-400: 189 94% 67%; /* #22D3EE */
+  --rf-color-teal-500: 192 95% 45%; /* #06B6D4 */
+  --rf-color-teal-600: 192 94% 36%; /* #0891B2 */
+  --rf-color-teal-700: 193 82% 31%; /* #0E7490 */
+  --rf-color-teal-800: 192 78% 27%; /* #155E75 */
+  --rf-color-teal-900: 193 76% 24%; /* #164E63 */
+  --rf-color-teal-950: 192 87% 12%; /* #083344 */
+
+  /* ============ Status: Violation ============ */
+  --rf-color-red-50: 0 86% 97%; /* #FEF2F2 */
+  --rf-color-red-100: 0 86% 93%; /* #FEE2E2 */
+  --rf-color-red-200: 0 86% 87%; /* #FECACA */
+  --rf-color-red-300: 0 81% 79%; /* #FCA5A5 */
+  --rf-color-red-400: 0 74% 63%; /* #F87171 */
+  --rf-color-red-500: 0 72% 51%; /* #DC2626 */
+  --rf-color-red-600: 0 70% 47%; /* #DC2626 */
+  --rf-color-red-700: 0 74% 42%; /* #B91C1C */
+  --rf-color-red-800: 0 65% 35%; /* #991B1B */
+  --rf-color-red-900: 0 58% 31%; /* #7F1D1D */
+  --rf-color-red-950: 0 62% 21%; /* #450A0A */
+
+  /* ============ Status: Needs Review ============ */
+  --rf-color-amber-50: 41 99% 95%; /* #FFFBEB */
+  --rf-color-amber-100: 42 96% 89%; /* #FEF3C7 */
+  --rf-color-amber-200: 41 96% 79%; /* #FDE68A */
+  --rf-color-amber-300: 39 96% 65%; /* #FCD34D */
+  --rf-color-amber-400: 37 93% 53%; /* #F59E0B */
+  --rf-color-amber-500: 32 95% 44%; /* #D97706 */
+  --rf-color-amber-600: 26 90% 37%; /* #B45309 */
+  --rf-color-amber-700: 22 90% 29%; /* #A16207 */
+  --rf-color-amber-800: 20 90% 24%; /* #92400E */
+  --rf-color-amber-950: 26 83% 14%; /* #451A03 */
+
+  /* ============ Status: Compliant ============ */
+  --rf-color-green-50: 142 76% 97%; /* #F0FDF4 */
+  --rf-color-green-100: 142 76% 90%; /* #DCFCE7 */
+  --rf-color-green-200: 142 71% 82%; /* #BBF7D0 */
+  --rf-color-green-300: 142 69% 71%; /* #86EFAC */
+  --rf-color-green-400: 142 66% 56%; /* #4ADE80 */
+  --rf-color-green-500: 142 71% 45%; /* #22C55E */
+  --rf-color-green-600: 142 72% 29%; /* #16A34A */
+  --rf-color-green-700: 142 72% 29%; /* #15803D */
+  --rf-color-green-800: 143 64% 24%; /* #166534 */
+  --rf-color-green-950: 142 66% 12%; /* #052E16 */
+
+  /* ============ Neutral / Ink ============ */
+  --rf-color-ink-0: 0 0% 100%; /* #FFFFFF */
+  --rf-color-ink-50: 210 39% 98%; /* #F8FAFC */
+  --rf-color-ink-100: 214 32% 91%; /* #E2E8F0 */
+  --rf-color-ink-200: 216 26% 87%; /* #CBD5E1 */
+  --rf-color-ink-300: 215 20% 79%; /* #CBD5E1 */
+  --rf-color-ink-400: 215 16% 65%; /* #94A3B8 */
+  --rf-color-ink-500: 215 16% 47%; /* #64748B */
+  --rf-color-ink-600: 215 19% 35%; /* #475569 */
+  --rf-color-ink-700: 222 47% 21%; /* #334155 */
+  --rf-color-ink-800: 222 47% 16%; /* #1E293B */
+  --rf-color-ink-900: 222 47% 11%; /* #0F172A */
+  --rf-color-ink-950: 224 71% 4%; /* #020617 */
+
+  /* ============ Canvas ============ */
+  --rf-color-canvas: 220 44% 97%; /* #F5F7FB */
+  --rf-color-panel: 0 0% 100%; /* #FFFFFF - content ground */
+  --rf-color-inset: 210 39% 98%; /* #F8FAFC - tools, data, conditions */
+
+  /* ============ Typography ============ */
+  --rf-font-sans: -apple-system, blinkmacsystemfont, 'Segoe UI', roboto,
+    'Helvetica Neue', 'Noto Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --rf-font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono',
+    Menlo, monospace;
+
+  --rf-text-2xs: 10px;
+  --rf-text-xs: 11px;
+  --rf-text-sm: 12px;
+  --rf-text-base: 13px;
+  --rf-text-md: 14px;
+  --rf-text-lg: 16px;
+  --rf-text-xl: 18px;
+  --rf-text-2xl: 20px;
+  --rf-text-3xl: 24px;
+  --rf-text-4xl: 32px;
+
+  --rf-leading-tight: 1.25;
+  --rf-leading-snug: 1.35;
+  --rf-leading-normal: 1.55;
+
+  /* ---- Type roles -------------------------------------------------
+     The scale is deliberately short. Hierarchy comes from these five
+     roles, not from a long ramp of arbitrary sizes. Numbers use
+     tabular figures so columns of statistics align on the decimal.
+     ---------------------------------------------------------------- */
+  --rf-type-display-size: 28px;
+  --rf-type-display-leading: 1.18;
+  --rf-type-display-weight: 650;
+
+  --rf-type-section-size: 15px;
+  --rf-type-section-leading: 1.35;
+  --rf-type-section-weight: 600;
+
+  --rf-type-body-size: 13px;
+  --rf-type-body-leading: 1.55;
+  --rf-type-body-weight: 400;
+
+  --rf-type-label-size: 11px;
+  --rf-type-label-leading: 1.4;
+  --rf-type-label-weight: 600;
+
+  --rf-type-numeral-size: 26px;
+  --rf-type-numeral-leading: 1.05;
+  --rf-type-numeral-weight: 600;
+
+  --rf-weight-regular: 400;
+  --rf-weight-medium: 500;
+  --rf-weight-semibold: 600;
+  --rf-weight-bold: 700;
+
+  --rf-tracking-tight: -0.02em;
+  --rf-tracking-normal: 0;
+  --rf-tracking-wide: 0.02em;
+  --rf-tracking-caps: 0.08em;
+
+  /* ============ Spacing (8px grid + 4px half step) ============ */
+  --rf-space-0: 0;
+  --rf-space-1: 4px;
+  --rf-space-2: 8px;
+  --rf-space-3: 12px;
+  --rf-space-4: 16px;
+  --rf-space-5: 20px;
+  --rf-space-6: 24px;
+  --rf-space-8: 32px;
+  --rf-space-10: 40px;
+  --rf-space-12: 48px;
+  --rf-space-16: 64px;
+
+  /* ============ Radius ============ */
+  --rf-radius-xs: 4px;
+  --rf-radius-sm: 6px;
+  --rf-radius-md: 8px;
+  --rf-radius-lg: 12px;
+  --rf-radius-xl: 16px;
+  --rf-radius-full: 9999px;
+
+  /* ============ Elevation ============ */
+  --rf-shadow-xs: 0 1px 2px hsl(222 47% 11% / 0.05);
+  --rf-shadow-sm: 0 1px 3px hsl(222 47% 11% / 0.08),
+    0 1px 2px hsl(222 47% 11% / 0.04);
+  --rf-shadow-md: 0 4px 12px hsl(222 47% 11% / 0.08),
+    0 2px 4px hsl(222 47% 11% / 0.04);
+  --rf-shadow-lg: 0 12px 32px hsl(222 47% 11% / 0.12),
+    0 4px 8px hsl(222 47% 11% / 0.04);
+
+  /* ============ Motion ============ */
+  --rf-motion-fast: 120ms;
+  --rf-motion-base: 180ms;
+  --rf-motion-slow: 260ms;
+  --rf-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --rf-ease-out: cubic-bezier(0, 0, 0.2, 1);
+}

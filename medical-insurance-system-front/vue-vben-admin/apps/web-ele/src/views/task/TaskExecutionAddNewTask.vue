@@ -8,7 +8,7 @@ import type {
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { Delete, Plus, Refresh, Search } from '@element-plus/icons-vue';
+import { Delete, DocumentAdd, Plus, Refresh, Search } from '@element-plus/icons-vue';
 import {
   ElAlert,
   ElButton,
@@ -325,10 +325,16 @@ const goBack = () => router.back();
   <div class="page-wrap">
     <div class="content-card">
       <div class="page-title">
-        <div class="title-bar"></div>
-        <div class="title-text">
-          <div class="title-main">New Task</div>
-          <div class="title-sub">Enter task information and configure case scope and rules</div>
+        <div class="title-block">
+          <span class="title-block__icon" aria-hidden="true">
+            <ElIcon :size="24"><DocumentAdd /></ElIcon>
+          </span>
+          <div class="title-block__copy">
+            <div class="title-block__main">New Task</div>
+            <div class="title-block__sub">
+              Enter task information and configure case scope and rules
+            </div>
+          </div>
         </div>
         <div class="header-actions">
           <ElButton @click="goBack">Cancel</ElButton>
@@ -576,7 +582,6 @@ const goBack = () => router.back();
               v-loading="isLoadingRules"
               @selection-change="handleRuleSelectionChange"
               height="350"
-              border
               class="task-table"
               row-key="id"
             >
@@ -616,57 +621,76 @@ const goBack = () => router.back();
   padding: 18px;
   min-height: calc(100vh - 36px);
   box-sizing: border-box;
+  max-width: 1400px;
+  margin-inline: auto;
 }
 
-/* 内层：白色卡片 */
+/* 内层：白底面板，1px 细边线，无阴影 */
 .content-card {
   background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 10px;
   padding: 18px 18px 16px;
-  box-shadow: 0 2px 10px rgba(16, 24, 40, 0.06);
+  box-shadow: none;
 }
 
-/* 标题：左侧蓝色竖线 */
+/* 标题：图标块 40px + 主标题 + 副标题，无眉标 */
 .page-title {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 6px 0 14px;
-  border-bottom: 1px solid #eef2f7;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 92px;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid #e2e8f0;
   margin-bottom: 20px;
-  position: relative;
 }
-.title-bar {
-  width: 4px;
-  height: 18px;
-  background: #409eff;
-  border-radius: 3px;
-  margin-top: 3px;
+.title-block {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
 }
-.title-main {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2d3d;
-  line-height: 1.2;
+.title-block__icon {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  color: #0e7490;
+  background: #ecfeff;
+  border: 1px solid #c8eaf0;
+  border-radius: 8px;
 }
-.title-sub {
-  margin-top: 4px;
+.title-block__copy { min-width: 0; }
+.title-block__main {
+  margin: 0;
+  color: #0f172a;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+}
+.title-block__sub {
+  margin: 5px 0 0;
+  color: #475569;
   font-size: 13px;
-  color: #8a94a6;
+  line-height: 20px;
 }
 .header-actions {
-  margin-left: auto; /* 推到右边 */
   display: flex;
+  align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
-/* 区域容器（模仿 query-card） */
+/* 表单是工具区，使用内嵌层（灰底），而不是又一张白卡 */
 .query-card {
-  background: #fff;
-  border: 1px solid #eef2f7;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
-  padding: 20px;
-  margin-bottom: 24px;
+  padding: 18px 20px;
+  margin-bottom: 18px;
 }
 
 .query-row {
@@ -852,5 +876,44 @@ const goBack = () => router.back();
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* =========================================
+   响应式断点
+   ========================================= */
+@media (max-width: 1024px) {
+  .page-title {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .query-row,
+  .query-left {
+    flex-wrap: wrap;
+  }
+  .query-item {
+    flex: 1 1 100%;
+  }
+  .query-item .el-input,
+  .query-item .el-select {
+    width: 100% !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .page-wrap {
+    padding: 12px;
+  }
+  .title-block__main {
+    font-size: 24px;
+  }
+  .title-block {
+    gap: 12px;
+  }
+  .header-actions {
+    width: 100%;
+  }
+  .section-title {
+    flex-wrap: wrap;
+  }
 }
 </style>

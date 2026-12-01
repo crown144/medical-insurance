@@ -1,0 +1,11 @@
+/**
+ * RuleFlow Design System — token entry point.
+ *
+ * Import order matters:
+ *   1. primitives (raw values)
+ *   2. semantics  (purpose aliases)
+ *   3. components (component scopes + Element Plus bridge)
+ */
+@import './primitives.css';
+@import './semantics.css';
+@import './components.css';
