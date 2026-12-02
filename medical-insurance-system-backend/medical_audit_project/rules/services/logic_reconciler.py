@@ -35,6 +35,11 @@ def _canonical_constraint(binding):
         target = _display_term(runtime.get('target_match_values'), 'audited charge item')
         related = _display_term(runtime.get('related_match_values'), 'prohibited related item')
         return f'{target} and {related} are charged on the same day.'
+    if capability_id == 'prior_first_line_ppi_exposure':
+        return (
+            'Before the first use of ilaprazole, the patient received at least '
+            'one first-line PPI.'
+        )
     return None
 
 

@@ -21,7 +21,9 @@ from .services.binding_resolver import (
 )
 from .services.deterministic_compiler import compile_rule
 from .services.semantic_decomposer import (
+    ensure_supported_policy_constraints,
     expand_supported_compound_atoms,
+    fallback_decomposition,
     ground_source_spans,
     validate_decomposition,
 )
@@ -81,6 +83,41 @@ class RuleDeleteApiTests(TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertIn('existing audit results', response.data['detail'])
         self.assertTrue(Rule.objects.filter(id=self.rule.id).exists())
+
+
+class RuleCompilationListTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.compile_rule = Rule.objects.create(
+            rule_id='R-COMPILE-VISIBLE',
+            drug_name='醋酸钙',
+            type='超限定用药',
+            description='Visible in Rule Compilation.',
+        )
+        self.library_only_rule = Rule.objects.create(
+            rule_id='R-LIBRARY-ONLY',
+            drug_name='Library-only rule',
+            type='其他',
+            description='Must remain available outside Rule Compilation.',
+        )
+
+    def test_compile_scope_only_returns_the_six_demo_rule_kinds(self):
+        response = self.client.get(
+            '/api/rules/',
+            {'compile': 'true', 'paginate': 'false', 'ordering': 'id'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        returned_ids = {item['id'] for item in response.data}
+        self.assertIn(self.compile_rule.id, returned_ids)
+        self.assertNotIn(self.library_only_rule.id, returned_ids)
+
+    def test_normal_rule_list_is_not_restricted(self):
+        response = self.client.get('/api/rules/', {'paginate': 'false'})
+
+        self.assertEqual(response.status_code, 200)
+        returned_ids = {item['id'] for item in response.data}
+        self.assertIn(self.library_only_rule.id, returned_ids)
 
 
 class CatalogConstrainedBindingTests(SimpleTestCase):
@@ -260,7 +297,8 @@ class CatalogConstrainedBindingTests(SimpleTestCase):
         self.assertTrue(result['binding_validation']['valid'])
         self.assertEqual(binding['data_source'], 'Diagnosis Records')
         self.assertEqual(binding['field'], 'Diagnosis Name')
-        self.assertEqual(binding['audit_function'], 'filter_list')
+        self.assertEqual(binding['audit_function'], 'diagnosis_concept_match')
+        self.assertEqual(binding['runtime']['icd_codes'], ['B18.1'])
 
     def test_nucleoside_naive_materializes_runtime_llm_bool(self):
         atom = {
@@ -282,6 +320,20 @@ class CatalogConstrainedBindingTests(SimpleTestCase):
         self.assertEqual(binding['data_source'], 'Admission Record')
         self.assertEqual(binding['field'], 'Treatment History')
         self.assertEqual(binding['audit_function'], 'llm_bool')
+        self.assertIn('Lamivudine', binding['runtime']['nucleos_tide_analogues'])
+        self.assertIn('用药信息.药品通用名', binding['runtime']['context_paths'])
+
+    def test_compensated_liver_binding_contains_evidence_standard(self):
+        binding = resolve_constraint_bindings([{
+            'id': 'A1',
+            'normalized_constraint': 'The patient has compensated liver disease.',
+            'source_span': 'compensated liver disease',
+        }])[0]
+
+        self.assertEqual(binding['audit_function'], 'llm_bool')
+        self.assertIn('Child-Pugh A', binding['runtime']['supporting_evidence'][1])
+        self.assertIn('Variceal bleeding', binding['runtime']['contrary_evidence'])
+        self.assertIn('K74.6 alone', binding['runtime']['question'])
 
     def test_unbound_condition_fails_validation(self):
         atom = {
@@ -524,6 +576,63 @@ class AgentAViewTests(TestCase):
 
 class DeterministicCompilationTests(TestCase):
     @mock.patch('rules.services.agenta_service.AgentAService._create_client')
+    def test_supported_demo_rule_uses_deterministic_fallback_on_model_timeout(
+        self,
+        mock_create_client,
+    ):
+        mock_create_client.side_effect = TimeoutError('model timed out')
+
+        result = AgentAService.build(irr={
+            'rule_category': 'Restricted Medication Use',
+            'constraint_object': 'Ilaprazole',
+            'constraint_condition': (
+                'Limited to second-line treatment for patients diagnosed with '
+                'duodenal ulcer or reflux esophagitis.'
+            ),
+        })
+
+        self.assertEqual(result.rule_snapshot['runtime_mode'], 'llm_unavailable_fallback')
+        self.assertEqual(result.rule_snapshot['binding_mode'], 'deterministic')
+        self.assertEqual(result.logical_expression, '(A1 OR A2) AND A3')
+        self.assertEqual(len(result.atomic_constraints), 3)
+        self.assertTrue(result.validation['valid'])
+
+    @mock.patch('rules.services.agenta_service.AgentAService._create_client')
+    def test_supported_demo_rule_uses_deterministic_fallback_on_connection_error(
+        self,
+        mock_create_client,
+    ):
+        mock_create_client.side_effect = ConnectionError('model unavailable')
+
+        result = AgentAService.build(irr={
+            'rule_category': 'Restricted Medication Use',
+            'constraint_object': 'Entecavir Oral Solution',
+            'constraint_condition': (
+                'Limited to adults with chronic hepatitis B or nucleoside-naive '
+                'children aged 2 to under 18 with compensated chronic HBV infection.'
+            ),
+        })
+
+        self.assertEqual(result.rule_snapshot['runtime_mode'], 'llm_unavailable_fallback')
+        self.assertEqual(result.rule_snapshot['binding_mode'], 'deterministic')
+        self.assertEqual(len(result.atomic_constraints), 6)
+        self.assertTrue(result.validation['valid'])
+
+    @mock.patch('rules.services.agenta_service.AgentAService._create_client')
+    def test_unsupported_rule_still_reports_model_availability_error(
+        self,
+        mock_create_client,
+    ):
+        mock_create_client.side_effect = TimeoutError('model timed out')
+
+        with self.assertRaisesRegex(TimeoutError, 'model timed out'):
+            AgentAService.build(irr={
+                'rule_category': 'Restricted Medication Use',
+                'constraint_object': 'Unknown medicine',
+                'constraint_condition': 'Limited to an unsupported clinical condition.',
+            })
+
+    @mock.patch('rules.services.agenta_service.AgentAService._create_client')
     def test_supported_rule_falls_back_when_llm_normalized_text_contains_chinese(
         self,
         mock_create_client,
@@ -608,6 +717,211 @@ class DeterministicCompilationTests(TestCase):
                 ],
             },
         )
+
+    def test_ilaprazole_second_line_adds_prior_ppi_atom(self):
+        irr = {
+            'rule_category': 'Restricted Medication Use',
+            'constraint_object': 'Ilaprazole',
+            'constraint_condition': (
+                'Limited to second-line treatment for patients diagnosed with '
+                'duodenal ulcer or reflux esophagitis.'
+            ),
+        }
+
+        decomposition = fallback_decomposition(irr)
+        augmented = ensure_supported_policy_constraints(decomposition, irr)
+
+        self.assertEqual(len(augmented['atomic_constraints']), 3)
+        self.assertEqual(
+            augmented['atomic_constraints'][2]['normalized_constraint'],
+            'Before the first use of ilaprazole, the patient received at least one first-line PPI.',
+        )
+        self.assertEqual(
+            augmented['logic_tree'],
+            {'and': [{'or': ['A1', 'A2']}, 'A3']},
+        )
+        binding = resolve_constraint_bindings(
+            [augmented['atomic_constraints'][2]],
+            irr,
+        )[0]
+        self.assertEqual(binding['capability_id'], 'prior_first_line_ppi_exposure')
+        self.assertEqual(binding['runtime']['mode'], 'prior_medication_exposure')
+        self.assertIn('Omeprazole', binding['runtime']['prior_match_values'])
+
+    def test_ilaprazole_combined_diagnosis_is_replaced_with_three_atom_template(self):
+        irr = {
+            'rule_category': 'Restricted Medication Use',
+            'constraint_object': 'Ilaprazole',
+            'constraint_condition': (
+                'Limited to second-line treatment for patients diagnosed with '
+                'duodenal ulcer or reflux esophagitis.'
+            ),
+        }
+        model_output = validate_decomposition({
+            'atomic_constraints': [
+                {
+                    'id': 'A1',
+                    'normalized_constraint': (
+                        'The patient has a diagnosis of duodenal ulcer or reflux esophagitis.'
+                    ),
+                    'source_span': irr['constraint_condition'],
+                },
+                {
+                    'id': 'A2',
+                    'normalized_constraint': (
+                        'Before the first use of ilaprazole, the patient received at least '
+                        'one first-line PPI.'
+                    ),
+                    'source_span': irr['constraint_condition'],
+                },
+            ],
+            'logic_tree': {'and': ['A1', 'A2']},
+        })
+
+        completed = ensure_supported_policy_constraints(model_output, irr)
+
+        self.assertEqual(len(completed['atomic_constraints']), 3)
+        self.assertEqual(
+            completed['logic_tree'],
+            {'and': [{'or': ['A1', 'A2']}, 'A3']},
+        )
+        self.assertIn('duodenal ulcer', completed['atomic_constraints'][0]['normalized_constraint'])
+        self.assertIn('reflux esophagitis', completed['atomic_constraints'][1]['normalized_constraint'])
+        self.assertIn('first-line PPI', completed['atomic_constraints'][2]['normalized_constraint'])
+
+    def test_incomplete_calcium_acetate_decomposition_uses_template(self):
+        irr = {
+            'rule_category': 'Restricted Medication Use',
+            'constraint_object': 'Calcium acetate',
+            'constraint_condition': 'Limited to hyperphosphatemia.',
+        }
+        model_output = validate_decomposition({
+            'atomic_constraints': [{
+                'id': 'A1',
+                'normalized_constraint': 'The policy condition is met.',
+                'source_span': irr['constraint_condition'],
+            }],
+            'logic_tree': 'A1',
+        })
+
+        completed = ensure_supported_policy_constraints(model_output, irr)
+
+        self.assertEqual(completed['logic_tree'], 'A1')
+        self.assertIn(
+            'hyperphosphatemia',
+            completed['atomic_constraints'][0]['normalized_constraint'].lower(),
+        )
+
+    def test_incomplete_entecavir_decomposition_uses_six_atom_template(self):
+        irr = {
+            'rule_category': 'Restricted Medication Use',
+            'constraint_object': 'Entecavir Oral Solution',
+            'constraint_condition': (
+                'Limited to adult patients with chronic hepatitis B or children aged 2 to '
+                'under 18 years with compensated chronic HBV infection who are nucleoside-naive.'
+            ),
+        }
+        model_output = validate_decomposition({
+            'atomic_constraints': [
+                {'id': 'A1', 'normalized_constraint': 'The patient is an adult.', 'source_span': irr['constraint_condition']},
+                {'id': 'A2', 'normalized_constraint': 'The patient has chronic hepatitis B.', 'source_span': irr['constraint_condition']},
+                {'id': 'A3', 'normalized_constraint': 'The patient has chronic HBV infection.', 'source_span': irr['constraint_condition']},
+                {'id': 'A4', 'normalized_constraint': 'The patient has compensated liver disease.', 'source_span': irr['constraint_condition']},
+            ],
+            'logic_tree': {
+                'or': [
+                    {'and': ['A1', 'A2']},
+                    {'and': ['A3', 'A4']},
+                ],
+            },
+        })
+
+        completed = ensure_supported_policy_constraints(model_output, irr)
+
+        self.assertEqual(len(completed['atomic_constraints']), 6)
+        self.assertEqual(
+            completed['logic_tree'],
+            {
+                'or': [
+                    {'and': ['A1', 'A2']},
+                    {'and': ['A3', 'A4', 'A5', 'A6']},
+                ],
+            },
+        )
+        normalized = ' '.join(
+            atom['normalized_constraint'].lower()
+            for atom in completed['atomic_constraints']
+        )
+        self.assertIn('aged 2 to under 18', normalized)
+        self.assertIn('nucleoside-treatment-naive', normalized)
+
+    def test_demo_semantic_templates_recognize_chinese_rule_objects(self):
+        cases = [
+            (
+                '\u827e\u666e\u62c9\u5511',
+                'Limited to second-line treatment for patients diagnosed with '
+                'duodenal ulcer or reflux esophagitis.',
+                3,
+            ),
+            ('\u918b\u9178\u9499', 'Limited to hyperphosphatemia.', 1),
+            (
+                '\u6069\u66ff\u5361\u97e6\u53e3\u670d\u6eb6\u6db2',
+                'Limited to adults with chronic hepatitis B or nucleoside-naive '
+                'children aged 2 to under 18 with compensated chronic HBV infection.',
+                6,
+            ),
+        ]
+        incomplete = validate_decomposition({
+            'atomic_constraints': [{
+                'id': 'A1',
+                'normalized_constraint': 'The policy condition is met.',
+                'source_span': 'policy condition',
+            }],
+            'logic_tree': 'A1',
+        })
+
+        for object_text, condition, expected_count in cases:
+            with self.subTest(object_text=object_text):
+                completed = ensure_supported_policy_constraints(
+                    incomplete,
+                    {
+                        'rule_category': 'Restricted Medication Use',
+                        'constraint_object': object_text,
+                        'constraint_condition': condition,
+                    },
+                )
+                self.assertEqual(len(completed['atomic_constraints']), expected_count)
+
+    def test_ilaprazole_second_line_generated_phrases_bind_to_prior_ppi(self):
+        irr = {
+            'rule_category': 'Restricted Medication Use',
+            'constraint_object': 'Ilaprazole',
+            'constraint_condition': (
+                'Limited to second-line treatment for patients diagnosed with '
+                'duodenal ulcer or reflux esophagitis.'
+            ),
+        }
+
+        for phrase in (
+            'Ilaprazole is used as second-line therapy.',
+            'The patient qualifies for second line use of ilaprazole.',
+        ):
+            with self.subTest(phrase=phrase):
+                binding = resolve_constraint_bindings([{
+                    'id': 'A2',
+                    'normalized_constraint': phrase,
+                    'source_span': 'second-line treatment',
+                }], irr)[0]
+
+                self.assertEqual(binding['status'], 'bound')
+                self.assertEqual(
+                    binding['capability_id'],
+                    'prior_first_line_ppi_exposure',
+                )
+                self.assertEqual(
+                    binding['runtime']['mode'],
+                    'prior_medication_exposure',
+                )
 
     def test_non_exact_source_span_falls_back_to_rule_condition(self):
         condition = '使用艾普拉唑须有十二指肠溃疡或反流性食管炎诊断'

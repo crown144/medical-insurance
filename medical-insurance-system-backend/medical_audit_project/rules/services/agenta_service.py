@@ -23,6 +23,7 @@ from .semantic_decomposer import (
     SYSTEM_PROMPT,
     build_messages,
     expand_supported_compound_atoms,
+    ensure_supported_policy_constraints,
     fallback_decomposition,
     ground_source_spans,
     has_supported_fallback,
@@ -37,11 +38,28 @@ APPROVED_AUDIT_FUNCTIONS = {
     'calc_stats', 'list_contains',
     'is_compare', 'llm_bool', 'submit_result', 'execute_compiled_plan',
     'charge_same_day', 'charge_frequency_limit', 'charge_surcharge_limit',
+    'medication_sequence',
+    'diagnosis_concept_match',
 }
 SAFE_BUILTINS = {
     'all', 'any', 'bool', 'dict', 'enumerate', 'float', 'int', 'len',
     'list', 'max', 'min', 'range', 'set', 'str', 'sum',
 }
+
+LLM_AVAILABILITY_ERROR_NAMES = {
+    'APIConnectionError', 'APITimeoutError', 'InternalServerError',
+    'RateLimitError', 'ServiceUnavailableError',
+}
+
+
+def _is_llm_availability_error(exc: Exception) -> bool:
+    return (
+        isinstance(exc, (
+            ConnectionError, TimeoutError,
+            httpx.NetworkError, httpx.TimeoutException,
+        ))
+        or exc.__class__.__name__ in LLM_AVAILABILITY_ERROR_NAMES
+    )
 
 
 @dataclass
@@ -115,6 +133,9 @@ class AgentAService:
     ) -> AgentAGenerationResult:
         fixed_irr = cls._normalize_irr(irr, rule_text)
         finish_reason = 'stop'
+        client = None
+        model = ''
+        semantic_llm_available = False
 
         if cls.is_temp_llm_disabled():
             decomposition = fallback_decomposition(fixed_irr)
@@ -122,33 +143,54 @@ class AgentAService:
             runtime_mode = 'deterministic_fallback'
             model_config = {'disabled': True, 'provider': 'deterministic_fallback'}
         else:
-            client, model = cls._create_client()
-            response = client.chat.completions.create(
-                model=model,
-                messages=build_messages(fixed_irr),
-                temperature=0,
-                max_tokens=cls._llm_config()['max_tokens'],
-                extra_body={'enable_thinking': False},
-            )
-            choice = response.choices[0]
-            raw_output = choice.message.content or ''
-            finish_reason = choice.finish_reason or 'stop'
             try:
-                decomposition = parse_decomposition(raw_output)
-                runtime_mode = 'llm_semantic_decomposition'
-            except (ValueError, TypeError, KeyError, json.JSONDecodeError):
-                if not has_supported_fallback(fixed_irr):
+                client, model = cls._create_client()
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=build_messages(fixed_irr),
+                    temperature=0,
+                    max_tokens=cls._llm_config()['max_tokens'],
+                    extra_body={'enable_thinking': False},
+                )
+            except Exception as exc:
+                if not has_supported_fallback(fixed_irr) or not _is_llm_availability_error(exc):
                     raise
                 decomposition = fallback_decomposition(fixed_irr)
-                runtime_mode = 'validated_semantic_fallback'
-            model_config = {
-                'base_url': cls._llm_config()['base_url'],
-                'model': model,
-                'provider': 'aliyun_bailian_qwen',
-                'max_tokens': cls._llm_config()['max_tokens'],
-            }
+                raw_output = None
+                finish_reason = 'fallback'
+                runtime_mode = 'llm_unavailable_fallback'
+                model_config = {
+                    'provider': 'deterministic_fallback',
+                    'fallback_reason': exc.__class__.__name__,
+                }
+            else:
+                semantic_llm_available = True
+                choice = response.choices[0]
+                raw_output = choice.message.content or ''
+                finish_reason = choice.finish_reason or 'stop'
+                try:
+                    decomposition = parse_decomposition(raw_output)
+                    runtime_mode = 'llm_semantic_decomposition'
+                except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+                    if not has_supported_fallback(fixed_irr):
+                        raise
+                    decomposition = fallback_decomposition(fixed_irr)
+                    runtime_mode = 'validated_semantic_fallback'
+                model_config = {
+                    'base_url': cls._llm_config()['base_url'],
+                    'model': model,
+                    'provider': 'aliyun_bailian_qwen',
+                    'max_tokens': cls._llm_config()['max_tokens'],
+                }
 
         decomposition = expand_supported_compound_atoms(decomposition)
+        completed_decomposition = ensure_supported_policy_constraints(
+            decomposition,
+            fixed_irr,
+        )
+        if completed_decomposition != decomposition:
+            runtime_mode = 'semantic_completeness_fallback'
+        decomposition = completed_decomposition
         atoms = ground_source_spans(
             decomposition['atomic_constraints'],
             fixed_irr['constraint_condition'],
@@ -160,7 +202,7 @@ class AgentAService:
         fallback_enabled = bool(
             getattr(settings, 'RULE_BINDING_FALLBACK_ENABLED', True)
         )
-        if cls.is_temp_llm_disabled():
+        if cls.is_temp_llm_disabled() or not semantic_llm_available:
             binding_mode = 'deterministic'
 
         llm_request = None

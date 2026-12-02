@@ -3,6 +3,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from django.db import transaction
+from django.db.models import Q
 from django_filters import rest_framework as django_filters
 from rest_framework import filters as drf_filters
 from rest_framework import status, viewsets
@@ -24,34 +25,14 @@ logger = logging.getLogger(__name__)
 _agenta_executor = ThreadPoolExecutor(max_workers=2)
 _agenta_tasks = {}
 
-DEMO_RULE_IDS = [
-    'R-0001',
-    'R-0002',
-    'R-20260704151155530323',
-    'R-20260704151155864177',
-    'R-20260704151200686615',
-    'R-20260704151201033234',
-    'R-20260704151207016105',
-    'R-20260704151207710658',
-    'R-20260709123055310514',
-    'R-20260709124003677192',
-    'rule_131',
-]
-
-COMPILE_RULE_IDS = [
-    'R-0001',
-    'R-0002',
-    'R-20260704151200686615',
-    'R-20260704151201033234',
-    'rule_131',
-]
-COMPILE_RULE_NAMES = [
-    '艾普拉唑',
-    '醋酸钙',
-    '静脉注射',
-    '动脉加压注射',
-    '恩替卡韦口服溶液',
-]
+COMPILE_RULE_KEYS = (
+    ('醋酸钙', '超限定用药'),
+    ('恩替卡韦口服溶液', '超限定用药'),
+    ('糖化血红蛋白测定', '超标准收费'),
+    ('糖化血红蛋白测定', '超频次收费'),
+    ('急诊监护费', '重复收费'),
+    ('艾普拉唑', '超限定用药'),
+)
 
 
 def _serialize_generation_result(generated):
@@ -166,9 +147,13 @@ class RuleViewSet(viewsets.ModelViewSet):
     ordering_fields = ['id', 'drug_name', 'created_at']
 
     def get_queryset(self):
-        # Temporary management mode: expose every rule to both the Rule
-        # Library and the Compilation workspace, rather than demo whitelists.
-        return Rule.objects.all().order_by('id')
+        queryset = Rule.objects.all()
+        if self.request.query_params.get('compile', '').lower() in {'1', 'true', 'yes'}:
+            compile_scope = Q()
+            for drug_name, rule_type in COMPILE_RULE_KEYS:
+                compile_scope |= Q(drug_name=drug_name, type=rule_type)
+            queryset = queryset.filter(compile_scope)
+        return queryset.order_by('id')
 
     def destroy(self, request, *args, **kwargs):
         """Delete a rule and its demo-only audit trail together.

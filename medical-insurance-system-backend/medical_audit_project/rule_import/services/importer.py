@@ -34,26 +34,19 @@ def _normalized_rule_text(value):
     return re.sub(r"\s+", "", str(value or "")).casefold()
 
 
-def _find_existing_equivalent_rule(rule_type, constrained_object, constraint_value):
-    """Find the same imported rule even when it originated from another task.
-
-    The object, condition, and rule type are all included deliberately: two
-    restrictions for the same medication/service must remain separate rules.
-    """
+def _find_existing_equivalent_rule(rule_type, constrained_object):
+    """Find a demo duplicate by rule type and constrained object."""
     target = (
         _normalized_rule_text(rule_type),
         _normalized_rule_text(constrained_object),
-        _normalized_rule_text(constraint_value or constrained_object),
     )
-    candidates = Rule.objects.filter(
-        type=rule_type,
-        drug_name=constrained_object[:255],
-    ).only('rule_id', 'type', 'drug_name', 'description')
+    candidates = Rule.objects.filter(type=rule_type).only(
+        'rule_id', 'type', 'drug_name',
+    )
     for candidate in candidates:
         signature = (
             _normalized_rule_text(candidate.type),
             _normalized_rule_text(candidate.drug_name),
-            _normalized_rule_text(candidate.description),
         )
         if signature == target:
             return candidate
@@ -127,7 +120,7 @@ def import_to_rule_library(task, rule_ids=None, select_all=False):
         rule_id = f"imp_{task.id}_{er.seq or er.id}"
         rule_type_cn = RULE_TYPE_MAP.get(er.rule_type, er.rule_type or "其他")
         existing = _find_existing_equivalent_rule(
-            rule_type_cn, er.constrained_object, er.constraint_value,
+            rule_type_cn, er.constrained_object,
         )
         if existing:
             skipped += 1

@@ -44,15 +44,16 @@ CAPABILITY_CATALOG: dict[str, dict[str, Any]] = {
     },
     'diagnosis_name_matching': {
         'capability_id': 'diagnosis_name_matching',
-        'description': 'Match a diagnosis using approved diagnosis-name aliases.',
+        'description': 'Match a diagnosis using approved aliases and ICD-10 codes.',
         'roles': ['constraint'],
         'data_source': 'Diagnosis Records',
         'field': 'Diagnosis Name',
         'field_key': 'diagnosis_name',
-        'function': 'filter_list',
+        'function': 'diagnosis_concept_match',
         'allowed_evidence_paths': [
             '诊断.诊断名称',
             '诊断.ICD10名称',
+            '诊断.ICD10编码',
         ],
         'parameter_schema': {
             'operator': {'type': 'string', 'enum': ['contains']},
@@ -66,9 +67,56 @@ CAPABILITY_CATALOG: dict[str, dict[str, Any]] = {
             'The patient has a diagnosis of duodenal ulcer.',
         ],
         'runtime': {
-            'mode': 'list_filter',
-            'source_paths': ['诊断'],
-            'field_path': '诊断名称',
+            'mode': 'diagnosis_concept_match',
+            'name_paths': ['诊断.诊断名称', '诊断.ICD10名称'],
+            'code_path': '诊断.ICD10编码',
+            'context_paths': [
+                '诊断.诊断名称',
+                '诊断.ICD10名称',
+                '诊断.ICD10编码',
+            ],
+        },
+    },
+    'prior_first_line_ppi_exposure': {
+        'capability_id': 'prior_first_line_ppi_exposure',
+        'description': (
+            'Verify that a first-line PPI was recorded before the first use of '
+            'ilaprazole.'
+        ),
+        'roles': ['constraint'],
+        'data_source': 'Medication Records',
+        'field': 'Medication Name and Charge Time',
+        'field_key': 'prior_first_line_ppi_exposure',
+        'function': 'medication_sequence',
+        'allowed_evidence_paths': [
+            '用药信息.药品名',
+            '用药信息.药品通用名',
+            '用药信息.开药信息.药品收费时间',
+        ],
+        'parameter_schema': {},
+        'required_parameters': [],
+        'supported_examples': [
+            'Before the first use of ilaprazole, the patient received at least one first-line PPI.',
+        ],
+        'runtime': {
+            'mode': 'prior_medication_exposure',
+            'source_path': '用药信息',
+            'name_fields': ['药品通用名', '药品名'],
+            'date_path': '开药信息.药品收费时间',
+            'target_match_values': ['艾普拉唑', 'Ilaprazole'],
+            'prior_match_values': [
+                '奥美拉唑', 'Omeprazole',
+                '兰索拉唑', 'Lansoprazole',
+                '泮托拉唑', 'Pantoprazole',
+                '雷贝拉唑', 'Rabeprazole',
+                '埃索美拉唑', 'Esomeprazole',
+            ],
+            'relation': 'before_first_target_use',
+            'context_paths': [
+                '用药信息.药品通用名',
+                '用药信息.药品名',
+                '用药信息.开药信息.药品收费时间',
+            ],
         },
     },
     'age_comparison': {

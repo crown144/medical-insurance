@@ -172,6 +172,12 @@ def select_candidate_capabilities(
     )):
         selected.add('clinical_text_semantic_assessment')
     if any(token in text for token in (
+        'first-line ppi', 'prior ppi', 'previous ppi',
+        'proton pump inhibitor',
+        'second-line', 'second line', '二线',
+    )):
+        selected.add('prior_first_line_ppi_exposure')
+    if any(token in text for token in (
         'amount', 'quantity', 'total', 'average', 'maximum', 'minimum',
         'surcharge', '金额', '数量', '总计', '平均', '加收',
     )):

@@ -397,6 +397,11 @@ async function submitReviewRequest() {
 }
 
 function chooseResult(row: any) { activeCaseId.value = row.hospitalization_id; activeResultId.value = row.id; caseDetailOpen.value = true; }
+function openResultDetail(hospitalizationId: string, resultId: number | string) {
+  activeCaseId.value = hospitalizationId;
+  activeResultId.value = resultId;
+  caseDetailOpen.value = true;
+}
 function resultRuleName(row: any) {
   const name = row.rule?.drug_name || row.rule?.drugName || '';
   return getRuleNameEnglish(name) || name || 'Rule';
@@ -543,10 +548,10 @@ onUnmounted(stopPolling);
 
     <section v-if="activeTask && activeRunMode === mode" class="run-status"><div class="run-status__heading"><span class="panel-icon"><ClipboardCheck :size="18" aria-hidden="true" /></span><div><strong>{{ displayTaskName(activeTask) }}</strong><span>Task #{{ activeTask.id }}</span></div><el-tag size="small" :type="activeTask.status === 'failed' ? 'danger' : activeTask.status === 'completed' ? 'success' : 'info'">{{ activeTask.status }}</el-tag></div><el-progress :percentage="executionProgress" :status="activeTask.status === 'failed' ? 'exception' : activeTask.status === 'completed' ? 'success' : undefined" :indeterminate="activeTask.status === 'pending' || activeTask.status === 'running'" /></section>
 
-    <section v-if="mode === 'replay' && alignment" class="alignment-summary"><h2><History :size="18" aria-hidden="true" />Historical Comparison Summary</h2><div class="summary-grid summary-grid--replay"><div><span>Historical records</span><strong>{{ alignment.summary.total }}</strong></div><div><span>Matched</span><strong>{{ alignment.summary.matched }}</strong></div><div><span>Disagreement</span><strong>{{ alignment.summary.disagreement }}</strong></div><div><span>Not evaluated</span><strong>{{ alignment.summary.notEvaluated }}</strong></div></div><el-table :data="alignment.items" size="small" max-height="320"><el-table-column prop="hospitalizationNo" label="Hospitalization ID" width="170" /><el-table-column prop="feijianIssue" label="Historical finding" min-width="260" show-overflow-tooltip /><el-table-column label="Comparison status" width="160"><template #default="{ row }"><el-tag size="small" effect="light" :type="alignmentTagType(row)" :class="`alignment-status--${row.comparisonStatus || row.matchStatus}`">{{ alignmentStatus(row) }}</el-tag></template></el-table-column><el-table-column label="Details" min-width="270"><template #default="{ row }">{{ row.comparisonReason || row.matchReasons?.[0] || '—' }}</template></el-table-column><el-table-column label="Evidence" width="180"><template #default="{ row }"><el-button v-if="row.matchStatus === 'matched' && row.systemResultId" link type="primary" @click="activeCaseId = row.hospitalizationNo; activeResultId = row.systemResultId">View evidence</el-button><el-button v-else-if="row.comparisonStatus === 'disagreement' || row.matchStatus === 'disagreement' || row.matchStatus === 'partial' || row.matchStatus === 'unmatched'" link type="primary" @click="openMedicalRecord(row)">View medical record</el-button><el-button v-else-if="row.systemResultId" link type="primary" @click="activeCaseId = row.hospitalizationNo; activeResultId = row.systemResultId">View evidence</el-button><span v-else>—</span></template></el-table-column></el-table></section>
+    <section v-if="mode === 'replay' && alignment" class="alignment-summary"><h2><History :size="18" aria-hidden="true" />Historical Comparison Summary</h2><div class="summary-grid summary-grid--replay"><div><span>Historical records</span><strong>{{ alignment.summary.total }}</strong></div><div><span>Matched</span><strong>{{ alignment.summary.matched }}</strong></div><div><span>Disagreement</span><strong>{{ alignment.summary.disagreement }}</strong></div><div><span>Not evaluated</span><strong>{{ alignment.summary.notEvaluated }}</strong></div></div><el-table :data="alignment.items" size="small" max-height="320"><el-table-column prop="hospitalizationNo" label="Hospitalization ID" width="170" /><el-table-column prop="feijianIssue" label="Historical finding" min-width="260" show-overflow-tooltip /><el-table-column label="Comparison status" width="160"><template #default="{ row }"><el-tag size="small" effect="light" :type="alignmentTagType(row)" :class="`alignment-status--${row.comparisonStatus || row.matchStatus}`">{{ alignmentStatus(row) }}</el-tag></template></el-table-column><el-table-column label="Details" min-width="270"><template #default="{ row }">{{ row.comparisonReason || row.matchReasons?.[0] || '—' }}</template></el-table-column><el-table-column label="Evidence" width="180"><template #default="{ row }"><el-button v-if="row.matchStatus === 'matched' && row.systemResultId" link type="primary" @click="openResultDetail(row.hospitalizationNo, row.systemResultId)">View evidence</el-button><el-button v-else-if="row.comparisonStatus === 'disagreement' || row.matchStatus === 'disagreement' || row.matchStatus === 'partial' || row.matchStatus === 'unmatched'" link type="primary" @click="openMedicalRecord(row)">View medical record</el-button><el-button v-else-if="row.systemResultId" link type="primary" @click="openResultDetail(row.hospitalizationNo, row.systemResultId)">View evidence</el-button><span v-else>—</span></template></el-table-column></el-table></section>
 
     <section v-if="activeTask && activeRunMode === mode && (activeTask.status === 'completed' || resultRows.length)" class="results-section"><div class="results-header"><span class="panel-icon"><FileSearch :size="18" aria-hidden="true" /></span><div><h2>Audit Results</h2><p>{{ auditedCases }} audited case{{ auditedCases === 1 ? '' : 's' }} · {{ executedRuleCount }} executed rule{{ executedRuleCount === 1 ? '' : 's' }} · {{ resultRows.length }} violation{{ resultRows.length === 1 ? '' : 's' }} found</p></div><span v-if="resultRows.length" class="result-count">{{ resultRows.length }} violation{{ resultRows.length === 1 ? '' : 's' }}</span></div>
-      <template v-if="mode === 'case' && resultRows.length">
+      <template v-if="resultRows.length">
         <el-table v-if="!caseDetailOpen" :data="resultRows" class="case-results-table" size="small">
           <el-table-column prop="hospitalization_id" label="Hospitalization ID" min-width="150" />
           <el-table-column label="Rule" min-width="190"><template #default="{ row }">{{ resultRuleName(row) }}</template></el-table-column>
@@ -556,9 +561,7 @@ onUnmounted(stopPolling);
         </el-table>
         <template v-else><el-button class="back-results" link type="primary" @click="caseDetailOpen = false"><ArrowLeft :size="16" aria-hidden="true" />Back to Results</el-button><AuditDetail v-if="activeCaseId" :key="`${activeTask.id}-${activeResultId}`" embedded condition-record-view :initial-task-id="activeTask.id" :initial-hospitalization-id="activeCaseId" :initial-result-id="activeResultId" /></template>
       </template>
-      <div v-else-if="mode === 'replay' && resultRows.length" class="result-picker"><el-button v-for="row in resultRows" :key="row.id" :type="row.id === activeResultId ? 'primary' : 'default'" plain @click="chooseResult(row)">{{ row.hospitalization_id }} · {{ row.rule?.drug_name || 'Finding' }}</el-button></div>
       <div v-else-if="activeTask.status === 'completed'" class="no-violations"><CircleCheckBig :size="22" aria-hidden="true" /><div><strong>No violations detected</strong><p v-if="nonExecutableRuleCount > 0">{{ nonExecutableRuleCount }} of the {{ executedRuleCount }} selected rule{{ executedRuleCount === 1 ? '' : 's' }} ha{{ nonExecutableRuleCount === 1 ? 's' : 've' }} no executable code and {{ nonExecutableRuleCount === 1 ? 'was' : 'were' }} skipped, so this run did not evaluate every rule.</p><p v-else>The audit completed without detecting any violations.</p></div></div>
-      <AuditDetail v-if="mode === 'replay' && activeCaseId && resultRows.length" embedded :initial-task-id="activeTask.id" :initial-hospitalization-id="activeCaseId" :initial-result-id="activeResultId" />
     </section>
 
     <el-dialog v-model="medicalRecordOpen" title="Original Medical Record" width="76%"><p class="record-context">No corresponding violation was detected. This is the source medical record used for the replay.</p><div v-loading="medicalRecordLoading" class="medical-record"><pre v-if="medicalRecord">{{ JSON.stringify(medicalRecord, null, 2) }}</pre><el-empty v-else-if="!medicalRecordLoading" description="Medical record unavailable" /></div><template #footer><el-button @click="medicalRecordOpen = false">Close</el-button><el-button type="primary" :disabled="!reviewRow" @click="openReviewRequest">Request manual review</el-button></template></el-dialog>
@@ -1612,20 +1615,6 @@ onUnmounted(stopPolling);
 }
 .back-results {
   margin: 16px 0;
-}
-.result-picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 18px 0;
-}
-.result-picker .el-button {
-  height: auto;
-  min-height: 36px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  text-align: left;
-  white-space: normal;
 }
 .no-violations {
   display: flex;

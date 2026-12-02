@@ -129,8 +129,8 @@ CONSTRAINT_PROFILES = [
         'parameters': {
             'operator': 'contains',
             'match_values': [
-                '慢性乙型肝炎', '慢性乙型病毒性肝炎', '慢性乙肝',
-                'Chronic hepatitis B',
+                '慢性乙型肝炎', '慢性乙型病毒性肝炎', '慢性乙肝', '慢性HBV感染',
+                'Chronic hepatitis B', 'Chronic HBV infection', 'CHB',
             ],
         },
     },
@@ -139,7 +139,10 @@ CONSTRAINT_PROFILES = [
         'keywords': ('chronic hbv infection', '慢性hbv感染'),
         'parameters': {
             'operator': 'contains',
-            'match_values': ['慢性HBV感染', 'Chronic HBV infection'],
+            'match_values': [
+                '慢性HBV感染', '慢性乙型肝炎', '慢性乙型病毒性肝炎',
+                'Chronic HBV infection', 'Chronic hepatitis B', 'CHB',
+            ],
         },
     },
     {
@@ -147,7 +150,15 @@ CONSTRAINT_PROFILES = [
         'keywords': ('compensated liver disease', 'compensated hepatic disease', '代偿性肝病'),
         'parameters': {
             'evidence_scope': 'clinical_narrative',
-            'question': 'Does the record establish that the liver disease is compensated?',
+            'question': (
+                'Is compensated liver disease established? Satisfied requires explicit '
+                'documentation of compensated liver disease or compensated cirrhosis. '
+                'Child-Pugh A is supporting evidence but is not sufficient alone. Unsatisfied '
+                'requires clinically confirmed cirrhosis-related ascites, variceal bleeding, '
+                'overt hepatic encephalopathy, or another clinically confirmed manifestation '
+                'of decompensated cirrhosis. K74.6 alone does not establish compensated status. '
+                'Return unknown when the evidence is insufficient or conflicting.'
+            ),
         },
     },
     {
@@ -158,7 +169,15 @@ CONSTRAINT_PROFILES = [
         ),
         'parameters': {
             'evidence_scope': 'treatment_history',
-            'question': 'Does the record establish that the patient is nucleoside-treatment-naive?',
+            'question': (
+                'Is the pediatric patient explicitly documented as nucleos(t)ide-treatment-naive? '
+                'Relevant analogues are entecavir, lamivudine, adefovir dipivoxil, telbivudine, '
+                'tenofovir disoproxil fumarate (TDF), and tenofovir alafenamide fumarate (TAF). '
+                'Current entecavir use alone does not establish prior exposure. Do not infer '
+                'treatment-naive status merely because prior medication records are absent. '
+                'Return unknown unless the record explicitly establishes treatment-naive status '
+                'or prior analogue treatment.'
+            ),
         },
     },
     {
@@ -166,7 +185,10 @@ CONSTRAINT_PROFILES = [
         'keywords': ('duodenal ulcer', '十二指肠溃疡'),
         'parameters': {
             'operator': 'contains',
-            'match_values': ['十二指肠溃疡', 'Duodenal ulcer'],
+            'match_values': [
+                '十二指肠溃疡', '十二指肠球部溃疡', '十二指肠消化性溃疡',
+                'Duodenal ulcer', 'Duodenal peptic ulcer',
+            ],
         },
     },
     {
@@ -177,7 +199,10 @@ CONSTRAINT_PROFILES = [
         ),
         'parameters': {
             'operator': 'contains',
-            'match_values': ['反流性食管炎', '胃食管反流', 'Reflux esophagitis'],
+            'match_values': [
+                '反流性食管炎', '反流性食道炎', '胃食管反流病伴食管炎',
+                'Reflux esophagitis', 'Reflux oesophagitis', 'GERD with esophagitis',
+            ],
         },
     },
     {
@@ -185,8 +210,20 @@ CONSTRAINT_PROFILES = [
         'keywords': ('hyperphosphatemia', '高磷血症'),
         'parameters': {
             'operator': 'contains',
-            'match_values': ['高磷血症', 'Hyperphosphatemia'],
+            'match_values': [
+                '高磷血症', '高血磷', '血磷升高',
+                'Hyperphosphatemia', 'Hyperphosphataemia', 'Elevated serum phosphate',
+            ],
         },
+    },
+    {
+        'capability_id': 'prior_first_line_ppi_exposure',
+        'keywords': (
+            'first-line ppi', 'prior ppi', 'previous ppi',
+            'proton pump inhibitor',
+            'second-line treatment', 'second line treatment', '二线用药',
+        ),
+        'parameters': {},
     },
     {
         'capability_id': 'charge_record_filtering',
@@ -246,12 +283,21 @@ TRACEABLE_ALIAS_GROUPS = [
     ('醋酸钙', 'Calcium acetate', 'Calcium acetate tablets'),
     ('恩替卡韦口服溶液', 'Entecavir Oral Solution'),
     (
-        '慢性乙型肝炎', '慢性乙型病毒性肝炎', '慢性乙肝', 'chronic hepatitis b',
+        '慢性乙型肝炎', '慢性乙型病毒性肝炎', '慢性乙肝', '慢性HBV感染',
+        'chronic hepatitis b', 'chronic hbv infection', 'CHB',
     ),
-    ('慢性HBV感染', 'chronic hbv infection'),
-    ('十二指肠溃疡', 'Duodenal ulcer'),
-    ('反流性食管炎', '胃食管反流', 'Reflux esophagitis', 'Gastroesophageal reflux'),
-    ('高磷血症', 'Hyperphosphatemia'),
+    (
+        '十二指肠溃疡', '十二指肠球部溃疡', '十二指肠消化性溃疡',
+        'Duodenal ulcer', 'Duodenal peptic ulcer',
+    ),
+    (
+        '反流性食管炎', '反流性食道炎', '胃食管反流病伴食管炎',
+        'Reflux esophagitis', 'Reflux oesophagitis', 'GERD with esophagitis',
+    ),
+    (
+        '高磷血症', '高血磷', '血磷升高',
+        'Hyperphosphatemia', 'Hyperphosphataemia', 'Elevated serum phosphate',
+    ),
     ('静脉注射', 'Intravenous injection'),
     ('静脉采血', 'Venous blood collection'),
     ('动脉加压注射', 'Arterial pressure injection'),
@@ -262,6 +308,30 @@ TRACEABLE_ALIAS_GROUPS = [
     ('普通病房床位费', 'General Ward Bed Fee'),
     ('免疫学方法加收', '免疫化学法加收', '免疫法加收', 'Immunological Method Surcharge'),
     ('色谱法加收', 'Chromatography Method Surcharge'),
+]
+
+
+DIAGNOSIS_CONCEPTS = [
+    {
+        'aliases': TRACEABLE_ALIAS_GROUPS[3],
+        'icd_codes': ['B18.1'],
+        'icd_code_policy': 'equivalent',
+    },
+    {
+        'aliases': TRACEABLE_ALIAS_GROUPS[4],
+        'icd_codes': ['K26'],
+        'icd_code_policy': 'equivalent',
+    },
+    {
+        'aliases': TRACEABLE_ALIAS_GROUPS[5],
+        'icd_codes': ['K21.0'],
+        'icd_code_policy': 'equivalent',
+    },
+    {
+        'aliases': TRACEABLE_ALIAS_GROUPS[6],
+        'icd_codes': ['E83.3'],
+        'icd_code_policy': 'supporting_only',
+    },
 ]
 
 
@@ -371,6 +441,16 @@ def resolve_constraint_bindings(
                                (irr or {}).get('constraint_object', '').lower(),
                                (irr or {}).get('constraint_condition', '').lower()))
         profile = _derive_charge_profile(atom, irr or {})
+        object_text = (irr or {}).get('constraint_object', '').lower()
+        is_ilaprazole_second_line = (
+            any(marker in object_text for marker in ('ilaprazole', '\u827e\u666e\u62c9\u5511'))
+            and any(marker in searchable for marker in ('second-line', 'second line', '\u4e8c\u7ebf'))
+        )
+        if profile is None and is_ilaprazole_second_line:
+            profile = next(
+                item for item in CONSTRAINT_PROFILES
+                if item['capability_id'] == 'prior_first_line_ppi_exposure'
+            )
         profile = profile or next(
             (
                 item for item in CONSTRAINT_PROFILES
@@ -604,6 +684,25 @@ def materialize_binding(
     function_parameters = deepcopy(parameters)
     if capability_id in {'medication_name_matching', 'diagnosis_name_matching'}:
         runtime['match_values'] = deepcopy(parameters['match_values'])
+        if capability_id == 'diagnosis_name_matching':
+            lowered_values = {
+                str(value).strip().lower() for value in runtime['match_values']
+            }
+            concept = next((
+                item for item in DIAGNOSIS_CONCEPTS
+                if lowered_values.intersection(
+                    str(alias).strip().lower() for alias in item['aliases']
+                )
+            ), None)
+            runtime['icd_codes'] = deepcopy(
+                concept['icd_codes'] if concept else []
+            )
+            runtime['icd_code_policy'] = (
+                concept['icd_code_policy'] if concept else 'equivalent'
+            )
+            function_parameters['match_values'] = deepcopy(runtime['match_values'])
+            function_parameters['icd_codes'] = deepcopy(runtime['icd_codes'])
+            function_parameters['icd_code_policy'] = runtime['icd_code_policy']
     elif capability_id == 'charge_record_filtering':
         runtime['match_values'] = deepcopy(parameters['match_values'])
         runtime['match_strategy'] = parameters.get('match_strategy', 'contains')
@@ -659,6 +758,51 @@ def materialize_binding(
         })
     elif capability_id == 'clinical_text_semantic_assessment':
         runtime['question'] = parameters['question']
+        normalized = str((atom or {}).get('normalized_constraint') or '').lower()
+        if 'compensated' in normalized:
+            profile = next(
+                item for item in CONSTRAINT_PROFILES
+                if item['capability_id'] == capability_id
+                and 'compensated liver disease' in item['keywords']
+            )
+            runtime['question'] = profile['parameters']['question']
+            runtime['supporting_evidence'] = [
+                'Explicit documentation of compensated liver disease or compensated cirrhosis',
+                'Child-Pugh A as supporting evidence only',
+            ]
+            runtime['contrary_evidence'] = [
+                'Clinically confirmed cirrhosis-related ascites',
+                'Variceal bleeding',
+                'Overt hepatic encephalopathy',
+                'Other clinically confirmed manifestations of decompensated cirrhosis',
+            ]
+            runtime['interpretation_notes'] = [
+                'Child-Pugh A alone does not establish compensated status',
+                'K74.6 alone indicates cirrhosis but not compensated status',
+            ]
+            function_parameters['question'] = runtime['question']
+        elif any(marker in normalized for marker in ('nucleoside', 'nucleos(t)ide', '核苷')):
+            profile = next(
+                item for item in CONSTRAINT_PROFILES
+                if item['capability_id'] == capability_id
+                and 'nucleoside-treatment-naive' in item['keywords']
+            )
+            runtime['question'] = profile['parameters']['question']
+            runtime['nucleos_tide_analogues'] = [
+                'Entecavir', 'Lamivudine', 'Adefovir dipivoxil', 'Telbivudine',
+                'Tenofovir disoproxil fumarate (TDF)',
+                'Tenofovir alafenamide fumarate (TAF)',
+            ]
+            runtime['context_paths'] = [
+                *runtime.get('context_paths', []),
+                '用药信息.药品通用名',
+                '用药信息.药品名',
+            ]
+            runtime['context_paths'] = list(dict.fromkeys(runtime['context_paths']))
+            function_parameters['question'] = runtime['question']
+            function_parameters['nucleos_tide_analogues'] = deepcopy(
+                runtime['nucleos_tide_analogues']
+            )
 
     materialized_field = capability['field']
     materialized_field_key = capability['field_key']

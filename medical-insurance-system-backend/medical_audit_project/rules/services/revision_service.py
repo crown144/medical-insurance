@@ -196,6 +196,17 @@ def _validate_binding_parameters(capability_id: str, parameters: Any,
         raise ValueError('; '.join(errors))
 
 
+def _editable_binding_parameters(binding: dict[str, Any]) -> dict[str, Any]:
+    """Return only catalog parameters; materialized knowledge is system-owned."""
+    capability = CAPABILITY_CATALOG.get(binding.get('capability_id')) or {}
+    allowed = set((capability.get('parameter_schema') or {}).keys())
+    return {
+        key: deepcopy(value)
+        for key, value in (binding.get('function_parameters') or {}).items()
+        if key in allowed
+    }
+
+
 def _build_binding(draft: dict[str, Any], target: str, capability_id: str,
                    parameters: dict[str, Any], paths: list[str] | None = None) -> dict[str, Any]:
     capability = CAPABILITY_CATALOG.get(capability_id)
@@ -255,7 +266,7 @@ def apply_operations(draft: Any, operations: Any) -> dict[str, Any]:
             _set_sources(binding, paths)
         elif name == 'set_parameter':
             current = _binding(result, target)
-            parameters = deepcopy(current.get('function_parameters') or {})
+            parameters = _editable_binding_parameters(current)
             parameter = operation.get('parameter')
             if not isinstance(parameter, str) or not parameter:
                 raise ValueError('set_parameter requires a parameter name.')
@@ -267,7 +278,7 @@ def apply_operations(draft: Any, operations: Any) -> dict[str, Any]:
             current = _binding(result, target)
             parameters = operation.get('parameters')
             if parameters is None:
-                parameters = deepcopy(current.get('function_parameters') or {})
+                parameters = _editable_binding_parameters(current)
             replacement = _build_binding(
                 result, target, operation.get('capability_id'), parameters,
                 operation.get('paths'),

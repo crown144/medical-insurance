@@ -74,6 +74,10 @@ const TERM_TRANSLATIONS: Record<string, string> = {
 };
 
 const CONSTRAINT_TRANSLATIONS: Record<string, string> = {
+  '限有十二指肠溃疡、反流性食管炎诊断患者的二线用药':
+    'Limited to second-line treatment for patients diagnosed with duodenal ulcer or reflux esophagitis',
+  '限有十二指肠溃疡、反流性食管炎诊断患者的二线用药。':
+    'Limited to second-line treatment for patients diagnosed with duodenal ulcer or reflux esophagitis.',
   '使用艾普拉唑须有十二指肠溃疡、反流性食管炎诊断':
     'Use of ilaprazole requires a diagnosis of duodenal ulcer or reflux esophagitis',
   '使用醋酸钙须有高磷血症诊断':

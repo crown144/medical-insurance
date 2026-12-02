@@ -12,6 +12,8 @@ APPROVED_CALLS = {
     'calc_stats', 'list_contains', 'is_compare', 'llm_bool',
     'submit_result', 'execute_compiled_plan', 'any', 'len', 'str',
     'charge_same_day', 'charge_frequency_limit', 'charge_surcharge_limit',
+    'medication_sequence',
+    'diagnosis_concept_match',
 }
 
 
@@ -51,6 +53,8 @@ def compile_rule(
             'list_filter', 'numeric_comparison', 'list_membership', 'llm_bool',
             'charge_same_day_relation', 'charge_frequency_limit',
             'charge_surcharge_limit',
+            'prior_medication_exposure',
+            'diagnosis_concept_match',
         }:
             raise ValueError(f'Unsupported runtime mode {mode}; compilation needs revision.')
         if runtime.get('relation') == 'same_time_with_applicability':

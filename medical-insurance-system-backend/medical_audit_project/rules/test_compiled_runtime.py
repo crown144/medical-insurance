@@ -46,6 +46,90 @@ class CompiledRuntimeTests(unittest.TestCase):
         self.assertGreater(self.text['source_count'], 1)
         self.assertIn('入院记录.现病史', [item['path'] for item in self.text['evidence_sources']])
 
+    def _ilaprazole_sequence_plan(self):
+        applicability = materialize_binding(
+            'medication_name_matching',
+            {'operator': 'contains', 'match_values': ['艾普拉唑', 'Ilaprazole']},
+            role='applicability',
+            object_text='Ilaprazole',
+        )
+        binding = materialize_binding(
+            'prior_first_line_ppi_exposure',
+            {},
+            role='constraint',
+            atom={
+                'id': 'A1',
+                'normalized_constraint': (
+                    'Before the first use of ilaprazole, the patient received at least '
+                    'one first-line PPI.'
+                ),
+            },
+        )
+        return {'logic': 'A1', 'applicability': applicability, 'constraints': [binding]}
+
+    def test_prior_first_line_ppi_before_ilaprazole_is_compliant(self):
+        plan = self._ilaprazole_sequence_plan()
+        case = {
+            '用药信息': [
+                {
+                    '药品通用名': '奥美拉唑',
+                    '开药信息': [{'药品收费时间': '2026-01-03 08:00:00'}],
+                },
+                {
+                    '药品通用名': '艾普拉唑',
+                    '开药信息': [{'药品收费时间': '2026-01-10 09:00:00'}],
+                },
+            ],
+        }
+
+        code = compile_rule('A1', plan['applicability'], plan['constraints'])
+        self.assertIn("'mode': 'prior_medication_exposure'", code)
+        self.assertIn('Omeprazole', code)
+        result = compiled_runtime.execute_compiled_plan(case, plan)
+
+        self.assertEqual(result['review_status'], 'compliant')
+        atom = result['evidence']['atomic_results']['A1']
+        self.assertEqual(atom['metrics']['first_target_date'], '2026-01-10')
+        self.assertEqual(atom['metrics']['latest_qualifying_prior_date'], '2026-01-03')
+        self.assertTrue(any(item['text'] == '奥美拉唑' for item in atom['evidence']))
+
+    def test_first_line_ppi_after_ilaprazole_is_violation(self):
+        plan = self._ilaprazole_sequence_plan()
+        case = {
+            '用药信息': [
+                {
+                    '药品通用名': '艾普拉唑',
+                    '开药信息': [{'药品收费时间': '2026-01-10'}],
+                },
+                {
+                    '药品通用名': 'Pantoprazole',
+                    '开药信息': [{'药品收费时间': '2026-01-12'}],
+                },
+            ],
+        }
+
+        result = compiled_runtime.execute_compiled_plan(case, plan)
+
+        self.assertEqual(result['review_status'], 'violation')
+        self.assertEqual(result['evidence']['failed_atomic_ids'], ['A1'])
+
+    def test_missing_prior_ppi_date_requires_review(self):
+        plan = self._ilaprazole_sequence_plan()
+        case = {
+            '用药信息': [
+                {'药品通用名': 'Lansoprazole', '开药信息': []},
+                {
+                    '药品通用名': 'Ilaprazole',
+                    '开药信息': [{'药品收费时间': '2026-01-10'}],
+                },
+            ],
+        }
+
+        result = compiled_runtime.execute_compiled_plan(case, plan)
+
+        self.assertEqual(result['review_status'], 'needs_review')
+        self.assertEqual(result['evidence']['insufficient_atomic_ids'], ['A1'])
+
     def test_readable_preview_is_derived_from_actual_plan(self):
         logic = {'or': [{'and': ['A1', 'A2']}, {'not': ['A1']}]}
         code = compile_rule(logic, self.app, [self.atom, self.text])
@@ -200,6 +284,62 @@ class CompiledRuntimeTests(unittest.TestCase):
         self.assertEqual(result['review_status'], 'compliant')
         self.assertEqual(result['evidence']['atomic_results']['A1']['evidence'][0]['source_path'],
                          '诊断[0].ICD10编码')
+
+    def test_diagnosis_concept_matches_approved_synonym_and_icd_code(self):
+        duodenal = materialize_binding(
+            'diagnosis_name_matching',
+            {'operator': 'contains', 'match_values': ['Duodenal ulcer']},
+            role='constraint',
+            atom={
+                'id': 'A1',
+                'normalized_constraint': 'The patient has a diagnosis of duodenal ulcer.',
+            },
+        )
+        app = materialize_binding(
+            'medication_name_matching',
+            {'operator': 'contains', 'match_values': ['Ilaprazole']},
+            role='applicability',
+            object_text='Ilaprazole',
+        )
+        plan = {'logic': 'A1', 'applicability': app, 'constraints': [duodenal]}
+
+        synonym_result = compiled_runtime.execute_compiled_plan({
+            '用药信息': [{'药品通用名': 'Ilaprazole'}],
+            '诊断': [{'诊断名称': '十二指肠球部溃疡'}],
+        }, plan)
+        code_result = compiled_runtime.execute_compiled_plan({
+            '用药信息': [{'药品通用名': 'Ilaprazole'}],
+            '诊断': [{'ICD10编码': 'K26.9'}],
+        }, plan)
+
+        self.assertEqual(synonym_result['review_status'], 'compliant')
+        self.assertEqual(code_result['review_status'], 'compliant')
+        self.assertEqual(duodenal['runtime']['icd_codes'], ['K26'])
+
+    def test_broad_hyperphosphatemia_icd_category_requires_review(self):
+        binding = materialize_binding(
+            'diagnosis_name_matching',
+            {'operator': 'contains', 'match_values': ['Hyperphosphatemia']},
+            role='constraint',
+            atom={
+                'id': 'A1',
+                'normalized_constraint': 'The patient has a diagnosis of hyperphosphatemia.',
+            },
+        )
+        app = materialize_binding(
+            'medication_name_matching',
+            {'operator': 'contains', 'match_values': ['Calcium acetate']},
+            role='applicability',
+            object_text='Calcium acetate',
+        )
+        result = compiled_runtime.execute_compiled_plan({
+            '用药信息': [{'药品通用名': 'Calcium acetate'}],
+            '诊断': [{'ICD10编码': 'E83.3'}],
+        }, {'logic': 'A1', 'applicability': app, 'constraints': [binding]})
+
+        self.assertEqual(result['review_status'], 'needs_review')
+        self.assertEqual(result['evidence']['insufficient_atomic_ids'], ['A1'])
+        self.assertEqual(binding['runtime']['icd_code_policy'], 'supporting_only')
 
     def test_quoted_llm_evidence_is_verified(self):
         answer = {'status': 'satisfied', 'quote': 'invented', 'source_path': '入院记录.现病史'}

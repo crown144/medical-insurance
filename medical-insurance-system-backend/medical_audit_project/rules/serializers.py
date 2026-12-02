@@ -3,6 +3,13 @@ from rest_framework import serializers
 from .models import Rule
 
 
+ILAPRAZOLE_DESCRIPTION = '限有十二指肠溃疡、反流性食管炎诊断患者的二线用药。'
+ILAPRAZOLE_DESCRIPTION_EN = (
+    'Limited to second-line treatment for patients diagnosed with '
+    'duodenal ulcer or reflux esophagitis.'
+)
+
+
 class RuleSerializer(serializers.ModelSerializer):
     enabled = serializers.BooleanField(source='status', required=False)
     logicExpression = serializers.CharField(
@@ -52,6 +59,12 @@ class RuleSerializer(serializers.ModelSerializer):
         return self._import_translation(obj, 'constrained_object_en')
 
     def get_descriptionEnglish(self, obj):
+        is_current_ilaprazole_description = (
+            obj.drug_name == '艾普拉唑'
+            and obj.description.rstrip('。') == ILAPRAZOLE_DESCRIPTION.rstrip('。')
+        )
+        if is_current_ilaprazole_description:
+            return ILAPRAZOLE_DESCRIPTION_EN
         return self._import_translation(obj, 'constraint_value_en')
 
     @staticmethod

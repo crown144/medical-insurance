@@ -7,7 +7,7 @@ import type { RuleGenerateResult } from '#/api/rule';
 import {
   Archive, BookOpenText, Braces, CodeXml, Database, GitBranch,
   Layers, PencilLine, Play, RotateCw, Save, Search,
-  ShieldCheck, TableProperties, Trash2, TriangleAlert, Workflow,
+  TableProperties, Trash2, TriangleAlert, Workflow,
 } from '@vben/icons';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
@@ -26,6 +26,9 @@ import {
   getRuleNameEnglish,
   getRuleTypeLabel,
 } from '#/config/rule-type';
+
+import type { MedicalKnowledgeEntry } from './medical-knowledge';
+import { resolveMedicalKnowledge } from './medical-knowledge';
 
 type RuleListItem = {
   id: number | string;
@@ -73,6 +76,7 @@ const FIELD_LABELS: Record<string, string> = {
   药品名: 'Medication Name',
   药品通用名: 'Generic Drug Name',
   药品国家编码: 'National Medication Code',
+  药品收费时间: 'Medication Charge Time',
   收费项目名称: 'Charge Item Name',
   收费日期: 'Charge Date',
   项目单价: 'Unit Price',
@@ -84,7 +88,6 @@ const loading = ref(false);
 const compiling = ref(false);
 const saving = ref(false);
 const deleting = ref(false);
-const testing = ref(false);
 const compiledReady = ref(false);
 const codeEditorVisible = ref(false);
 const codeDraft = ref('');
@@ -97,9 +100,10 @@ const selectedRuleId = ref<number | string | null>(null);
 const generatedCode = ref('');
 const compilationResult = ref<RuleGenerateResult | null>(null);
 const compilationSource = ref<'saved' | 'new' | null>(null);
-const openOutputSections = ref<string[]>([]);
 const sourceDialogVisible = ref(false);
 const selectedBinding = ref<Record<string, any> | null>(null);
+const knowledgeDialogVisible = ref(false);
+const selectedKnowledge = ref<MedicalKnowledgeEntry[]>([]);
 
 // The default view prioritizes the rule's readable Python logic.  As soon as
 // an engineer edits source, show the exact edited executable source instead.
@@ -138,6 +142,7 @@ const RULE_TYPE_TONE: Record<string, string> = {
   超频次收费: 'frequency',
   超标准收费: 'charge',
   重复收费: 'duplicate',
+  耗材超限定: 'consumable',
   过度医疗: 'overuse',
   其他: 'neutral',
 };
@@ -342,7 +347,7 @@ const canSave = computed(() => {
     selectedRule.value &&
       compiledReady.value &&
       generatedCode.value.trim() &&
-      !saving.value && !compiling.value && !modified.value && !codeRequiresValidation.value && !codeEditorVisible.value,
+      !saving.value && !compiling.value && !modified.value && !codeEditorVisible.value,
   );
 });
 
@@ -354,9 +359,10 @@ const resetCompileState = () => {
   compiling.value = false;
   generatedCode.value = '';
   compilationResult.value = null;
-  openOutputSections.value = [];
   sourceDialogVisible.value = false;
   selectedBinding.value = null;
+  knowledgeDialogVisible.value = false;
+  selectedKnowledge.value = [];
   compiledReady.value = false;
   codeEditorVisible.value = false;
   codeDraft.value = '';
@@ -441,6 +447,25 @@ const sourceGroups = computed(() => {
 const openSourceDialog = (row: Record<string, any>) => {
   selectedBinding.value = row;
   sourceDialogVisible.value = true;
+};
+
+const medicalKnowledgeFor = (row: Record<string, any>) =>
+  resolveMedicalKnowledge(
+    row,
+    selectedRule.value?.drugName || '',
+    selectedRule.value?.drugNameEnglish || displayIrr.value?.constraintObject || '',
+  );
+
+const hasMedicalKnowledge = computed(() =>
+  constraintBindings.value.some((row) => medicalKnowledgeFor(row).length > 0),
+);
+
+const openKnowledgeDialog = (
+  row: Record<string, any>,
+  entry?: MedicalKnowledgeEntry,
+) => {
+  selectedKnowledge.value = entry ? [entry] : medicalKnowledgeFor(row);
+  knowledgeDialogVisible.value = selectedKnowledge.value.length > 0;
 };
 
 const getErrorMessage = (error: any, fallback: string) => {
@@ -593,7 +618,6 @@ const handleCompile = async () => {
     const result = modified.value && workingDraft.value
       ? await recompileRuleDraft(ruleId, clone(workingDraft.value)) : await generateRuleApi(ruleId);
     if (epoch !== selectionEpoch) return;
-    openOutputSections.value = [];
     const nextCode = result?.generated_python || result?.generated_code || '';
     if (!nextCode.trim()) {
       const validationError = result?.validation?.errors?.join('; ');
@@ -612,35 +636,6 @@ const handleCompile = async () => {
     if (epoch === selectionEpoch) ElMessage.error((error as any)?.response?.data?.error || getErrorMessage(error, 'Rule compilation failed. Your draft was preserved.'));
   } finally {
     if (epoch === selectionEpoch) compiling.value = false;
-  }
-};
-
-const handleValidate = async () => {
-  if (!generatedCode.value.trim()) {
-    ElMessage.warning('Please generate code before validation');
-    return;
-  }
-
-  testing.value = true;
-  try {
-    const validation = await validateRuleCodeApi(generatedCode.value);
-    const valid = Boolean(validation?.valid);
-    if (valid) {
-      codeRequiresValidation.value = false;
-      rememberSession();
-    }
-    if (batchDetail.value) detailValidation.value = valid ? 'Valid' : 'Invalid';
-    const message = valid
-      ? 'The generated program is valid.'
-      : validation?.errors?.join('\n') || 'Program validation failed.';
-    await ElMessageBox.alert(message, 'Program Validation', {
-      confirmButtonText: 'OK',
-      type: valid ? 'success' : 'error',
-    });
-  } catch (error) {
-    ElMessage.error(getErrorMessage(error, 'Program validation failed'));
-  } finally {
-    testing.value = false;
   }
 };
 
@@ -671,7 +666,7 @@ const applyCodeEdit = () => {
   codeRequiresValidation.value = true;
   codeEditorVisible.value = false;
   rememberSession();
-  ElMessage.info('Code updated. Validate the program before saving it.');
+  ElMessage.info('Code updated. It will be validated automatically when saved.');
 };
 
 const handleSave = async () => {
@@ -688,6 +683,21 @@ const handleSave = async () => {
   const code = generatedCode.value;
   saving.value = true;
   try {
+    if (codeRequiresValidation.value) {
+      const validation = await validateRuleCodeApi(code);
+      const valid = Boolean(validation?.valid);
+      if (batchDetail.value) detailValidation.value = valid ? 'Valid' : 'Invalid';
+      if (!valid) {
+        await ElMessageBox.alert(
+          validation?.errors?.join('\n') || 'Program validation failed.',
+          'Program Validation',
+          { confirmButtonText: 'OK', type: 'error' },
+        );
+        return;
+      }
+      codeRequiresValidation.value = false;
+      rememberSession();
+    }
     await updateRule(
       rule.id,
       {
@@ -938,7 +948,7 @@ onMounted(fetchData);
           </section>
 
           <div v-if="modified" class="revision-status revision-status--modified"><TriangleAlert :size="16" aria-hidden="true" />Modified · Recompile required <el-button link type="primary" @click="discardChanges">Discard changes</el-button></div>
-          <div v-else-if="codeRequiresValidation" class="revision-status revision-status--modified"><TriangleAlert :size="16" aria-hidden="true" />Code edited · Validate before saving</div>
+          <div v-else-if="codeRequiresValidation" class="revision-status revision-status--modified"><TriangleAlert :size="16" aria-hidden="true" />Code edited · Validation will run when saved</div>
           <div class="toolbar">
             <div class="toolbar__primary"><el-button
               type="primary"
@@ -947,6 +957,14 @@ onMounted(fetchData);
               @click="handleCompile"
             >
               <RotateCw v-if="modified && !compiling" :size="16" aria-hidden="true" /><Play v-else-if="!compiling" :size="16" aria-hidden="true" />{{ modified ? 'Recompile' : 'Compile Rule' }}
+            </el-button>
+            <el-button
+              type="success"
+              :disabled="!canSave"
+              :loading="saving"
+              @click="handleSave"
+            >
+              <Save :size="16" aria-hidden="true" />Save
             </el-button>
             <el-button v-if="hasCode(selectedRule.ruleCode) && !batchDetail" :disabled="compiling || modified" @click="loadSaved(selectedRule, ++selectionEpoch)"><Archive :size="16" aria-hidden="true" />View Saved Compilation</el-button></div>
             <div class="toolbar__secondary">
@@ -967,24 +985,9 @@ onMounted(fetchData);
             </el-button>
             <el-button v-if="codeEditorVisible" plain @click="codeEditorVisible = false">Cancel Edit</el-button>
             <el-button
-              :disabled="!generatedCode.trim() || modified || compiling || codeEditorVisible"
-              :loading="testing"
-              @click="handleValidate"
-            >
-              <ShieldCheck :size="16" aria-hidden="true" />Validate Program
-            </el-button>
-            <el-button
-              plain
-              :disabled="!canSave"
-              :loading="saving"
-              @click="handleSave"
-            >
-              <Save :size="16" aria-hidden="true" />Save
-            </el-button>
-            <el-button
               plain
               type="danger"
-              :disabled="deleting || saving || compiling || revising || testing || batchBusy"
+              :disabled="deleting || saving || compiling || revising || batchBusy"
               :loading="deleting"
               @click="handleDelete"
             >
@@ -1003,7 +1006,7 @@ onMounted(fetchData);
               :data="constraintBindings"
               class="binding-table combined-binding-table"
               size="small"
-              style="min-width: 970px"
+              style="min-width: 1240px"
             >
               <el-table-column prop="id" label="Atomic ID" width="100">
                 <template #default="scope">
@@ -1015,6 +1018,31 @@ onMounted(fetchData);
                 label="Normalized Constraint"
                 min-width="240"
               />
+              <el-table-column v-if="hasMedicalKnowledge" label="Medical Knowledge" min-width="220">
+                <template #default="scope">
+                  <div v-if="medicalKnowledgeFor(scope.row).length" class="knowledge-cell">
+                    <div class="knowledge-cell__labels">
+                      <el-tag
+                        v-for="entry in medicalKnowledgeFor(scope.row)"
+                        :key="entry.id"
+                        class="knowledge-tag"
+                        size="small"
+                        effect="plain"
+                        type="info"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="`View medical knowledge: ${entry.shortLabel}`"
+                        @click="openKnowledgeDialog(scope.row, entry)"
+                        @keydown.enter="openKnowledgeDialog(scope.row, entry)"
+                        @keydown.space.prevent="openKnowledgeDialog(scope.row, entry)"
+                      >
+                        {{ entry.shortLabel }}
+                      </el-tag>
+                    </div>
+                  </div>
+                  <span v-else class="knowledge-cell--empty">—</span>
+                </template>
+              </el-table-column>
               <el-table-column label="EMR Data Source" min-width="170">
                 <template #default="scope">
                   <div class="binding-sources">
@@ -1037,7 +1065,7 @@ onMounted(fetchData);
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="Audit Function" min-width="190">
+              <el-table-column label="Audit Function" min-width="240">
                 <template #default="scope">
                   <span class="function-chip">
                     <Braces :size="14" aria-hidden="true" />
@@ -1094,6 +1122,66 @@ onMounted(fetchData);
             </template>
           </el-dialog>
 
+          <el-dialog
+            v-model="knowledgeDialogVisible"
+            title="Medical Knowledge"
+            width="min(760px, 92vw)"
+            destroy-on-close
+            class="knowledge-dialog"
+          >
+            <template #header>
+              <div class="knowledge-dialog__header">
+                <span class="knowledge-dialog__icon">
+                  <BookOpenText :size="18" aria-hidden="true" />
+                </span>
+                <div>
+                  <div class="knowledge-dialog__title">Medical Knowledge</div>
+                </div>
+              </div>
+            </template>
+            <article v-for="entry in selectedKnowledge" :key="entry.id" class="knowledge-entry">
+              <header class="knowledge-entry__header">
+                <div>
+                  <h3>{{ entry.title }}</h3>
+                  <p>{{ entry.subtitle }}</p>
+                </div>
+              </header>
+              <p class="knowledge-entry__description">{{ entry.description }}</p>
+              <div v-if="entry.icdCodes?.length" class="knowledge-field">
+                <div class="knowledge-field__label">ICD-10</div>
+                <div class="knowledge-code-list">
+                  <span v-for="item in entry.icdCodes" :key="item.code" class="knowledge-code">
+                    <code>{{ item.code }}</code>
+                    <span>{{ item.label }}</span>
+                  </span>
+                </div>
+              </div>
+              <div v-if="entry.synonyms?.length" class="knowledge-field">
+                <div class="knowledge-field__label">Synonyms</div>
+                <div class="knowledge-chip-list">
+                  <span v-for="synonym in entry.synonyms" :key="synonym" class="knowledge-chip">
+                    {{ synonym }}
+                  </span>
+                </div>
+              </div>
+              <div
+                v-for="section in entry.sections"
+                :key="section.label"
+                class="knowledge-field"
+                :class="`knowledge-field--${section.tone || 'default'}`"
+              >
+                <div class="knowledge-field__label">{{ section.label }}</div>
+                <ul class="knowledge-list">
+                  <li v-for="value in section.values" :key="value">{{ value }}</li>
+                </ul>
+              </div>
+              <div v-if="entry.note" class="knowledge-note">
+                <strong>Note</strong>
+                <span>{{ entry.note }}</span>
+              </div>
+            </article>
+          </el-dialog>
+
           <section v-if="compilationResult" class="pipeline-section generated-program-section">
             <div class="section-heading">
               <div class="section-title">
@@ -1106,11 +1194,6 @@ onMounted(fetchData);
               <el-input v-if="codeEditorVisible" v-model="codeDraft" class="code-editor-input" type="textarea" spellcheck="false" />
                 <pre v-else>{{ displayedCode || 'Select a rule and click "Compile Rule" to generate Python logic.' }}</pre>
             </div>
-            <el-collapse v-if="compilationResult?.compiled_plan" v-model="openOutputSections" class="plan-collapse">
-              <el-collapse-item title="Execution Plan" name="plan">
-                <div class="plan-box"><pre>{{ JSON.stringify(compilationResult.compiled_plan, null, 2) }}</pre></div>
-              </el-collapse-item>
-            </el-collapse>
           </section>
         </template>
         <div v-else class="selection-prompt"><strong>Select a rule to compile</strong><p>Choose a rule from the library to inspect its IRR and start compilation.</p></div>
@@ -1418,6 +1501,51 @@ onMounted(fetchData);
   color: #7a8eaa;
 }
 
+.knowledge-cell {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.knowledge-cell__labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.knowledge-cell__labels :deep(.el-tag) {
+  max-width: 155px;
+}
+
+.knowledge-cell__labels :deep(.knowledge-tag) {
+  cursor: pointer;
+  transition: color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.knowledge-cell__labels :deep(.knowledge-tag:hover) {
+  color: #3730a3;
+  background: #e0e7ff;
+}
+
+.knowledge-cell__labels :deep(.knowledge-tag:focus-visible) {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+
+.knowledge-cell__labels :deep(.el-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-cell--empty {
+  color: #8a9ab0;
+  font-size: 12px;
+}
+
 .source-dialog-summary {
   display: flex;
   gap: 10px;
@@ -1471,6 +1599,157 @@ onMounted(fetchData);
 .source-field__path {
   color: #7689a2;
   overflow-wrap: anywhere;
+}
+
+.knowledge-dialog__header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.knowledge-dialog :deep(.el-dialog__body) {
+  max-height: min(70vh, 720px);
+  overflow-y: auto;
+}
+
+.knowledge-dialog__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  color: #315f94;
+  background: #edf5ff;
+  border-radius: 8px;
+}
+
+.knowledge-dialog__title {
+  color: #263d59;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.knowledge-entry {
+  padding: 16px;
+  border: 1px solid #e1e8f1;
+  border-radius: 9px;
+}
+
+.knowledge-entry + .knowledge-entry {
+  margin-top: 12px;
+}
+
+.knowledge-entry__header h3,
+.knowledge-entry__header p,
+.knowledge-entry__description {
+  margin: 0;
+}
+
+.knowledge-entry__header h3 {
+  color: #253b56;
+  font-size: 15px;
+}
+
+.knowledge-entry__header p {
+  margin-top: 3px;
+  color: #71839a;
+  font-size: 12px;
+}
+
+.knowledge-entry__description {
+  margin-top: 10px;
+  color: #50657e;
+  line-height: 1.55;
+}
+
+.knowledge-field {
+  margin-top: 14px;
+}
+
+.knowledge-field__label {
+  margin-bottom: 7px;
+  color: #536a86;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.knowledge-code-list,
+.knowledge-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.knowledge-code {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  padding: 6px 8px;
+  color: #40546d;
+  background: #f8fafc;
+  border: 1px solid #dfe6ee;
+  border-radius: 6px;
+}
+
+.knowledge-code code {
+  color: #1f568f;
+  font-weight: 700;
+}
+
+.knowledge-chip {
+  padding: 4px 8px;
+  color: #52677f;
+  background: #f5f7fa;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.knowledge-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 20px;
+  padding-left: 19px;
+  margin: 0;
+  color: #40546d;
+  line-height: 1.55;
+}
+
+.knowledge-field--positive .knowledge-field__label {
+  color: #34745a;
+}
+
+.knowledge-field--negative .knowledge-field__label {
+  color: #a34b43;
+}
+
+.knowledge-note {
+  display: flex;
+  gap: 8px;
+  padding: 9px 10px;
+  margin-top: 14px;
+  color: #755421;
+  background: #fff9ec;
+  border: 1px solid #f1dfb8;
+  border-radius: 7px;
+  line-height: 1.5;
+}
+
+.knowledge-note strong {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 700px) {
+  .knowledge-list {
+    grid-template-columns: 1fr;
+  }
+
+  .knowledge-note {
+    flex-direction: column;
+    gap: 2px;
+  }
 }
 
 .function-chip {
@@ -1578,32 +1857,6 @@ onMounted(fetchData);
   font-size: 12px;
   line-height: 1.5;
   color: #71839a;
-}
-
-.plan-collapse {
-  margin-top: 2px;
-}
-
-.plan-collapse :deep(.el-collapse-item__header) {
-  font-weight: 600;
-  color: #405976;
-}
-
-.plan-box {
-  max-height: 400px;
-  overflow: auto;
-  background: #f8fafc;
-  border: 1px solid #e5ebf3;
-  border-radius: 8px;
-}
-
-.plan-box pre {
-  margin: 0;
-  padding: 14px;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .code-box {
@@ -1742,14 +1995,35 @@ onMounted(fetchData);
 .rule-item.active .rule-name { color: #1e40af; }
 .rule-number { color: #64748b; font-size: 12px; line-height: 21px; }
 .rule-item__meta { margin: 5px 0 0 25px; color: #64748b; font-size: 12px; line-height: 18px; overflow: visible; text-overflow: clip; white-space: normal; }
-/* ---------- Rule list: category chip ----------
-   The category used to sit in the meta row as plain grey text, which read
-   like a caption and disappeared into the row. As a chip it survives
-   truncation and reads as a label. The chip itself - shape, colour and
-   type - comes from the shared `.rule-type` rule in global.css: a rule
-   category is metadata, not a status, so every category shares one
-   neutral tone instead of a palette.
-   --------------------------------------------------------------- */
+/* Rule Discovery uses colour to make its rule taxonomy scannable. Keep the
+   category text as the primary cue, and mirror that palette here with darker
+   foregrounds so the compact labels remain readable. */
+.rule-type--restricted {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.rule-type--frequency,
+.rule-type--consumable {
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+}
+.rule-type--charge {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.rule-type--duplicate {
+  border-color: #ddd6fe;
+  background: #f5f3ff;
+  color: #6d28d9;
+}
+.rule-type--overuse {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
 
 /* ---------- Pagination ----------
    The stock Element Plus pagination ("total, sizes, prev, pager, next")
@@ -1859,8 +2133,8 @@ onMounted(fetchData);
 .binding-cell { color: #334155; overflow-wrap: anywhere; }
 .binding-cell__icon--source { color: #0e7490; }
 .binding-cell__icon--field { color: #64748b; }
-.function-chip { max-width: 100%; color: #475569; background: #f1f5f9; border: 0; border-radius: 5px; }
-.function-chip code { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; font-size: 12px; }
+.function-chip { max-width: 100%; color: #475569; background: #f1f5f9; border: 0; border-radius: 5px; white-space: nowrap; }
+.function-chip code { white-space: nowrap; overflow-wrap: normal; word-break: normal; text-overflow: clip; font-size: 12px; }
 .decision-logic { display: block; margin-top: 2px; padding: 16px; background: #f5f3ff; border: 1px solid #e4dffb; border-radius: 8px; }
 .decision-logic__title { display: inline-flex; gap: 8px; align-items: center; color: #4338ca; font-size: 13px; }
 .decision-logic .expression-box { min-height: 0; width: 100%; margin-top: 8px; padding: 0; color: #3730a3; background: transparent; border: 0; }
@@ -1870,7 +2144,6 @@ onMounted(fetchData);
 .generated-program-section .preview-note { padding: 0 20px; color: #475569; font-size: 12px; line-height: 18px; }
 .code-box { flex: none; min-height: 240px; max-height: 360px; margin: 0; color: #dce6f3; background: #111c30; border: 1px solid #24324a; border-radius: 0 0 11px 11px; }
 .code-box pre { padding: 20px; color: #dce6f3; font-size: 13px; line-height: 22px; white-space: pre; word-break: normal; }
-.generated-program-section .plan-collapse { margin: 0 20px 12px; }
 .batch-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 4px 0; }
 .batch-metrics > span { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px; border-right: 1px solid #e2e8f0; }
 .batch-metrics > span:last-child { border-right: 0; }

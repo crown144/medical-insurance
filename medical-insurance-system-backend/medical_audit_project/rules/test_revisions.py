@@ -101,7 +101,14 @@ class RevisionTests(unittest.TestCase):
                               'parameter': 'match_values', 'value': ['Condition X', 'Condition Y']})
         binding = revised['constraint_bindings'][0]
         self.assertEqual(binding['function_parameters']['match_values'], ['Condition X', 'Condition Y'])
+        self.assertIn('icd_codes', binding['function_parameters'])
+        self.assertIn('icd_code_policy', binding['function_parameters'])
         self.assertEqual(binding['evidence_sources'], self.draft['constraint_bindings'][0]['evidence_sources'])
+
+    def test_system_derived_diagnosis_parameters_cannot_be_edited_directly(self):
+        with self.assertRaisesRegex(ValueError, 'unsupported parameters: icd_codes'):
+            self.apply({'operation': 'set_parameter', 'target': 'A1',
+                        'parameter': 'icd_codes', 'value': ['K26.9']})
 
     def test_add_atom_requires_binding_and_updates_logic(self):
         incomplete = deepcopy(self.draft)

@@ -100,6 +100,15 @@ class OutputParsingTests(TestCase):
         self.assertEqual(first.rule_type, 'DRUG_RESTRICTION')
         self.assertEqual(first.constrained_object, '艾普拉唑')
 
+    def test_ilaprazole_second_line_description_translation(self):
+        from .services.rule_discovery import translate_rule_text
+
+        self.assertEqual(
+            translate_rule_text('限有十二指肠溃疡、反流性食管炎诊断患者的二线用药'),
+            'Limited to second-line treatment for patients diagnosed with '
+            'duodenal ulcer or reflux esophagitis',
+        )
+
     @mock.patch('rule_import.services.rule_discovery.call_llm')
     def test_rule_discovery_falls_back_when_llm_unavailable(self, mock_call_llm):
         from .services.rule_discovery import extract_rules_from_table
@@ -201,6 +210,26 @@ class ConfirmImportTests(TestCase):
         self.assertEqual(result['skipped'], 2)
         self.assertEqual(len(result['duplicate_rule_ids']), 2)
         self.assertEqual(Rule.objects.count(), 2)
+
+    def test_same_type_and_object_is_duplicate_when_constraint_text_changes(self):
+        initial_rule_count = Rule.objects.count()
+        first = self.task.rules.order_by('seq').first()
+        first_result = import_to_rule_library(self.task, rule_ids=[first.id])
+        repeated_task = RuleImportTask.objects.create(
+            task_name='same-object-new-wording', status=RuleImportTask.Status.SUCCESS,
+        )
+        changed_rule = {
+            **SAMPLE_RULES[0],
+            'constraint_value': 'A differently worded restriction for the same object.',
+        }
+        save_extracted_rules(repeated_task, [changed_rule])
+
+        result = import_to_rule_library(repeated_task, select_all=True)
+
+        self.assertEqual(result['imported'], 0)
+        self.assertEqual(result['skipped'], 1)
+        self.assertEqual(result['duplicate_rule_ids'], first_result['rule_ids'])
+        self.assertEqual(Rule.objects.count(), initial_rule_count + 1)
 
 
 @override_settings(MEDIA_ROOT=_MEDIA)

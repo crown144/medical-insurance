@@ -379,6 +379,234 @@ def _charge_relation(ctx, binding, runtime, mode):
         }
 
 
+def _prior_medication_exposure(ctx, runtime):
+    source = runtime.get('source_path', '用药信息')
+    if not isinstance(ctx, dict) or source not in ctx or not isinstance(ctx.get(source), list):
+        return False, True, [], 'Medication records were unavailable.', [], {
+            'kind': 'prior_medication_exposure',
+            'prior_match_count': 0,
+            'target_match_count': 0,
+        }
+
+    name_fields = runtime.get('name_fields') or ['药品通用名', '药品名']
+    date_path = runtime.get('date_path', '开药信息.药品收费时间')
+    target_terms = runtime.get('target_match_values') or []
+    prior_terms = runtime.get('prior_match_values') or []
+    records = ctx[source]
+
+    def matching_rows(terms):
+        rows = []
+        for index, record in enumerate(records):
+            if not isinstance(record, dict):
+                continue
+            names = [
+                (field, str(record.get(field) or '').strip())
+                for field in name_fields
+                if str(record.get(field) or '').strip()
+            ]
+            matched_name = next(
+                ((field, name) for field, name in names if _matches(name, terms)),
+                None,
+            )
+            if matched_name is None:
+                continue
+            dates = [
+                {
+                    'source_path': f'{source}[{index}].{path}',
+                    'text': str(raw),
+                    'date': _date(raw),
+                }
+                for path, raw in _values(record, date_path)
+            ]
+            rows.append({
+                'index': index,
+                'name_path': f'{source}[{index}].{matched_name[0]}',
+                'name': matched_name[1],
+                'dates': dates,
+            })
+        return rows
+
+    target_rows = matching_rows(target_terms)
+    prior_rows = matching_rows(prior_terms)
+    checked_records = [
+        {'source_path': row['name_path'], 'text': row['name']}
+        for row in [*target_rows, *prior_rows]
+    ] + [
+        {'source_path': item['source_path'], 'text': item['text']}
+        for row in [*target_rows, *prior_rows]
+        for item in row['dates']
+    ]
+    target_dates = [
+        (row, item) for row in target_rows for item in row['dates']
+        if item['date'] is not None
+    ]
+    metrics = {
+        'kind': 'prior_medication_exposure',
+        'prior_match_count': len(prior_rows),
+        'target_match_count': len(target_rows),
+    }
+    target_date_incomplete = any(
+        not any(item['date'] is not None for item in row['dates'])
+        for row in target_rows
+    )
+    if not target_rows or not target_dates or target_date_incomplete:
+        return (
+            False,
+            True,
+            [],
+            'The first ilaprazole use date could not be established.',
+            checked_records,
+            metrics,
+        )
+
+    target_row, first_target = min(target_dates, key=lambda item: item[1]['date'])
+    metrics['first_target_date'] = first_target['date'].isoformat()
+    if not prior_rows:
+        return (
+            False,
+            False,
+            [],
+            'No first-line PPI was recorded before the first use of ilaprazole.',
+            checked_records,
+            metrics,
+        )
+
+    prior_dates = [
+        (row, item) for row in prior_rows for item in row['dates']
+        if item['date'] is not None
+    ]
+    qualifying = [
+        (row, item) for row, item in prior_dates
+        if item['date'] < first_target['date']
+    ]
+    if qualifying:
+        prior_row, prior_item = max(qualifying, key=lambda item: item[1]['date'])
+        metrics['latest_qualifying_prior_date'] = prior_item['date'].isoformat()
+        evidence = [
+            {
+                'source_path': prior_row['name_path'],
+                'text': prior_row['name'],
+                'match_type': 'prior_medication',
+            },
+            {
+                'source_path': prior_item['source_path'],
+                'text': prior_item['text'],
+                'match_type': 'prior_medication_date',
+            },
+            {
+                'source_path': target_row['name_path'],
+                'text': target_row['name'],
+                'match_type': 'target_medication',
+            },
+            {
+                'source_path': first_target['source_path'],
+                'text': first_target['text'],
+                'match_type': 'target_medication_date',
+            },
+        ]
+        return (
+            True,
+            False,
+            evidence,
+            'A first-line PPI was recorded before the first use of ilaprazole.',
+            checked_records,
+            metrics,
+        )
+
+    if any(not any(item['date'] is not None for item in row['dates']) for row in prior_rows):
+        return (
+            False,
+            True,
+            [],
+            'A first-line PPI was recorded, but its use date could not be established.',
+            checked_records,
+            metrics,
+        )
+    return (
+        False,
+        False,
+        [],
+        'No first-line PPI was recorded before the first use of ilaprazole.',
+        checked_records,
+        metrics,
+    )
+
+
+def _icd_code_matches(value, expected):
+    actual = re.sub(r'\s+', '', str(value or '')).upper()
+    target = re.sub(r'\s+', '', str(expected or '')).upper()
+    return bool(
+        actual and target
+        and (actual == target or actual.startswith(f'{target}.'))
+    )
+
+
+def _diagnosis_concept_match(ctx, runtime):
+    name_entries = [
+        (path, value)
+        for source_path in runtime.get('name_paths', [])
+        for path, value in _values(ctx, source_path)
+    ]
+    code_entries = _values(ctx, runtime.get('code_path', '诊断.ICD10编码'))
+    checked_records = [
+        {'source_path': path, 'text': str(value)}
+        for path, value in [*name_entries, *code_entries]
+    ]
+    aliases = runtime.get('match_values') or []
+    icd_codes = runtime.get('icd_codes') or []
+    name_matches = [
+        {
+            'source_path': path,
+            'text': str(value),
+            'match_type': 'diagnosis_alias',
+        }
+        for path, value in name_entries
+        if _matches(value, aliases)
+    ]
+    code_matches = [
+        {
+            'source_path': path,
+            'text': str(value),
+            'match_type': 'icd10_code',
+        }
+        for path, value in code_entries
+        if any(_icd_code_matches(value, expected) for expected in icd_codes)
+    ]
+    metrics = {
+        'kind': 'diagnosis_concept_match',
+        'alias_count': len(aliases),
+        'icd_codes': list(icd_codes),
+        'icd_code_policy': runtime.get('icd_code_policy', 'equivalent'),
+    }
+    if name_matches:
+        return (
+            True, False, name_matches,
+            'A matching diagnosis name or synonym was found.',
+            checked_records, metrics,
+        )
+    if code_matches and runtime.get('icd_code_policy') == 'supporting_only':
+        return (
+            False, True, code_matches,
+            'A supporting ICD-10 category was found, but the diagnosis name requires review.',
+            checked_records, metrics,
+        )
+    if code_matches:
+        return (
+            True, False, code_matches,
+            'A matching ICD-10 code was found.',
+            checked_records, metrics,
+        )
+    if not name_entries and not code_entries:
+        return (
+            False, True, [], 'Diagnosis records were unavailable.',
+            checked_records, metrics,
+        )
+    return (
+        False, False, [], 'No matching diagnosis name, synonym, or ICD-10 code was found.',
+        checked_records, metrics,
+    )
+
+
 def evaluate_binding(ctx, binding, llm=None):
     runtime = binding.get('runtime') or {}
     mode = runtime.get('mode', 'list_filter')
@@ -390,6 +618,14 @@ def evaluate_binding(ctx, binding, llm=None):
     metrics = {}
     if mode in {'charge_same_day_relation', 'charge_frequency_limit', 'charge_surcharge_limit'}:
         value, insufficient, evidence, reason, checked_records, metrics = _charge_relation(ctx, binding, runtime, mode)
+    elif mode == 'prior_medication_exposure':
+        value, insufficient, evidence, reason, checked_records, metrics = (
+            _prior_medication_exposure(ctx, runtime)
+        )
+    elif mode == 'diagnosis_concept_match':
+        value, insufficient, evidence, reason, checked_records, metrics = (
+            _diagnosis_concept_match(ctx, runtime)
+        )
     elif (
         mode == 'list_filter'
         and runtime.get('source_path') == '收费报告'
@@ -445,7 +681,11 @@ def evaluate_binding(ctx, binding, llm=None):
     else:
         return {'value': False, 'insufficient_evidence': True, 'status': 'insufficient_evidence',
                 'evidence': [], 'reason': f'Unsupported execution mode: {mode}'}
-    if mode not in {'charge_same_day_relation', 'charge_frequency_limit', 'charge_surcharge_limit'}:
+    if mode not in {
+        'charge_same_day_relation', 'charge_frequency_limit',
+        'charge_surcharge_limit', 'prior_medication_exposure',
+        'diagnosis_concept_match',
+    }:
         checked_records = ([{'source_path': path, 'text': str(raw)} for path, raw in entries]
                            if mode in ('list_filter', 'list_membership') else [])
     return {'value': value, 'insufficient_evidence': insufficient,
