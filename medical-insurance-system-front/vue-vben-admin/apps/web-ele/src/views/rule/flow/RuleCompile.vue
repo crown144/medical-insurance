@@ -5,8 +5,8 @@ import { useRoute } from 'vue-router';
 import type { RuleGenerateResult } from '#/api/rule';
 
 import {
-  Archive, BookOpenText, Braces, CodeXml, Database, GitBranch,
-  Layers, PencilLine, Play, RotateCw, Save, Search,
+  Archive, BookOpenText, CodeXml, Database, GitBranch,
+  PencilLine, Play, RotateCw, Save, Search,
   TableProperties, Trash2, TriangleAlert, Workflow,
 } from '@vben/icons';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -104,6 +104,7 @@ const sourceDialogVisible = ref(false);
 const selectedBinding = ref<Record<string, any> | null>(null);
 const knowledgeDialogVisible = ref(false);
 const selectedKnowledge = ref<MedicalKnowledgeEntry[]>([]);
+const intermediateVisible = ref(false);
 
 // The default view prioritizes the rule's readable Python logic.  As soon as
 // an engineer edits source, show the exact edited executable source instead.
@@ -329,11 +330,6 @@ const searchForm = reactive({
 
 const hasCode = (value?: null | string) => Boolean((value || '').trim());
 
-const formatAuditFunction = (value?: string) => {
-  const name = String(value || '').trim();
-  return name ? (name.endsWith('()') ? name : `${name}()`) : '—';
-};
-
 const selectedRule = computed(() => {
   return list.value.find((item) => item.id === selectedRuleId.value) || null;
 });
@@ -363,6 +359,7 @@ const resetCompileState = () => {
   selectedBinding.value = null;
   knowledgeDialogVisible.value = false;
   selectedKnowledge.value = [];
+  intermediateVisible.value = false;
   compiledReady.value = false;
   codeEditorVisible.value = false;
   codeDraft.value = '';
@@ -882,17 +879,9 @@ onMounted(fetchData);
       </el-card>
 
       <el-card class="right-panel" shadow="never">
-        <template #header>
+        <template v-if="compileMode === 'batch'" #header>
           <div class="panel-header">
-            <span>{{ compileMode === 'batch' ? 'Batch Compilation Workspace' : 'Compilation Workspace' }}</span>
-            <el-tag v-if="compileMode === 'single'" :type="modified ? 'warning' : selectedRule ? 'primary' : 'info'">
-              {{
-                !selectedRule ? 'No Rule Selected'
-                  : modified ? 'Modified · Recompile required'
-                  : compilationResult ? (compilationSource === 'saved' ? 'Saved Compilation' : 'Compiled · Unsaved')
-                  : hasCode(selectedRule.ruleCode) ? 'Saved Compilation Available' : 'Not Compiled'
-              }}
-            </el-tag>
+            <span>Batch Compilation Workspace</span>
           </div>
         </template>
 
@@ -925,21 +914,16 @@ onMounted(fetchData);
         <template v-else-if="selectedRule">
           <section class="pipeline-section">
             <div class="section-heading">
-              <div class="section-title"><Layers :size="18" aria-hidden="true" />Intermediate Rule Representation</div>
-              <span class="section-hint">IRR</span>
+              <div class="irr-rule-name">{{ ruleNameDisplay(selectedRule) }}</div>
+              <el-tag :type="modified ? 'warning' : 'primary'">
+                {{
+                  modified ? 'Modified · Recompile required'
+                    : compilationResult ? (compilationSource === 'saved' ? 'Saved Compilation' : 'Compiled · Unsaved')
+                    : hasCode(selectedRule.ruleCode) ? 'Saved Compilation Available' : 'Not Compiled'
+                }}
+              </el-tag>
             </div>
-            <div class="irr-rule-name">{{ ruleNameDisplay(selectedRule) }}</div>
             <div class="irr-summary">
-              <div class="irr-field">
-                <span class="label">Rule Category</span>
-                <span class="rule-type" :class="`rule-type--${displayIrr?.ruleCategoryTone || 'neutral'}`">
-                  {{ displayIrr?.ruleCategory }}
-                </span>
-              </div>
-              <div class="irr-field">
-                <span class="label">Constraint Object</span>
-                <strong>{{ displayIrr?.constraintObject }}</strong>
-              </div>
               <div class="irr-field irr-field--condition">
                 <span class="label">Constraint Condition</span>
                 <div class="description-box">{{ displayIrr?.constraintCondition }}</div>
@@ -997,16 +981,52 @@ onMounted(fetchData);
           </div>
 
           <div v-if="compilationResult && compilationSource === 'saved'" class="revision-status revision-status--saved"><Archive :size="16" aria-hidden="true" />Saved Compilation · Previously compiled and saved result</div>
-          <section v-if="compilationResult" class="pipeline-section">
+          <section v-if="compilationResult" class="pipeline-section generated-program-section">
             <div class="section-heading">
-              <div class="section-title section-title--binding"><span class="section-icon"><Workflow :size="18" aria-hidden="true" /></span>Constraint-to-EMR Bindings</div>
-              <span class="section-hint">ATOMIC CONDITION → EMR → AUDIT FUNCTION</span>
+              <div class="section-title">
+                <CodeXml :size="18" aria-hidden="true" />
+                Python Logic
+              </div>
+              <div class="generated-program-section__actions">
+                <span class="section-hint">READABLE PYTHON</span>
+                <el-button plain class="intermediate-button" @click="intermediateVisible = true">
+                  <Workflow :size="16" aria-hidden="true" />
+                  View Intermediate Process
+                </el-button>
+              </div>
             </div>
+            <div class="code-box" :class="{ 'code-box--editing': codeEditorVisible }">
+              <el-input v-if="codeEditorVisible" v-model="codeDraft" class="code-editor-input" type="textarea" spellcheck="false" />
+              <pre v-else>{{ displayedCode || 'Select a rule and click "Compile Rule" to generate Python logic.' }}</pre>
+            </div>
+          </section>
+
+          <el-dialog
+            v-model="intermediateVisible"
+            width="min(1320px, 96vw)"
+            top="4vh"
+            destroy-on-close
+            class="intermediate-dialog"
+          >
+            <template #header>
+              <div class="intermediate-dialog__header">
+                <span class="section-icon"><Workflow :size="18" aria-hidden="true" /></span>
+                <div>
+                  <div class="intermediate-dialog__title">Intermediate Process</div>
+                  <div class="intermediate-dialog__subtitle">
+                    Atomic constraints mapped to EMR evidence.
+                    <span v-if="hasMedicalKnowledge">
+                      Medical Knowledge enriches them with clinical concepts, synonyms, codes, medication sets, and evidence criteria.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </template>
             <div v-if="constraintBindings.length" class="binding-table-scroll"><el-table
               :data="constraintBindings"
               class="binding-table combined-binding-table"
               size="small"
-              style="min-width: 1240px"
+              style="min-width: 980px"
             >
               <el-table-column prop="id" label="Atomic ID" width="100">
                 <template #default="scope">
@@ -1015,7 +1035,7 @@ onMounted(fetchData);
               </el-table-column>
               <el-table-column
                 prop="normalized_constraint"
-                label="Normalized Constraint"
+                label="Atomic Constraint"
                 min-width="240"
               />
               <el-table-column v-if="hasMedicalKnowledge" label="Medical Knowledge" min-width="220">
@@ -1065,16 +1085,8 @@ onMounted(fetchData);
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="Audit Function" min-width="240">
-                <template #default="scope">
-                  <span class="function-chip">
-                    <Braces :size="14" aria-hidden="true" />
-                    <code>{{ formatAuditFunction(scope.row.audit_function) }}</code>
-                  </span>
-                </template>
-              </el-table-column>
             </el-table></div>
-            <el-empty v-else :image-size="54" description="Compile to view constraint-to-EMR bindings" />
+            <el-empty v-else :image-size="54" description="Compile to view the intermediate process" />
             <div class="decision-logic">
               <div class="decision-logic__title"><GitBranch :size="16" aria-hidden="true" />Decision Logic</div>
               <div
@@ -1084,7 +1096,7 @@ onMounted(fetchData);
                 <code>{{ compilationResult?.logical_expression || 'Compile to view the logical expression' }}</code>
               </div>
             </div>
-          </section>
+          </el-dialog>
 
           <el-dialog v-model="revisionVisible" title="Request revision" width="min(680px, 94vw)" class="revision-dialog" :close-on-click-modal="false" :close-on-press-escape="!revising" :show-close="!revising">
             <div class="revision-form">
@@ -1182,21 +1194,8 @@ onMounted(fetchData);
             </article>
           </el-dialog>
 
-          <section v-if="compilationResult" class="pipeline-section generated-program-section">
-            <div class="section-heading">
-              <div class="section-title">
-                <CodeXml :size="18" aria-hidden="true" />
-                  Python Logic
-              </div>
-                <span class="section-hint">READABLE PYTHON</span>
-            </div>
-            <div class="code-box" :class="{ 'code-box--editing': codeEditorVisible }">
-              <el-input v-if="codeEditorVisible" v-model="codeDraft" class="code-editor-input" type="textarea" spellcheck="false" />
-                <pre v-else>{{ displayedCode || 'Select a rule and click "Compile Rule" to generate Python logic.' }}</pre>
-            </div>
-          </section>
         </template>
-        <div v-else class="selection-prompt"><strong>Select a rule to compile</strong><p>Choose a rule from the library to inspect its IRR and start compilation.</p></div>
+        <div v-else class="selection-prompt"><strong>Select a rule to compile</strong><p>Choose a rule from the library to inspect its details and start compilation.</p></div>
       </el-card>
     </div>
   </div>
@@ -1239,7 +1238,7 @@ onMounted(fetchData);
 .revision-form .revision-error { margin-top: 14px; }
 .code-editor-input { display:block; height:100%; }
 .code-editor-input :deep(.el-textarea), .code-editor-input :deep(textarea) { height:100%; }
-.code-editor-input :deep(textarea) { min-height:360px; padding:20px; color:#dce6f3; background:#111c30; border:0; border-radius:0; font-family:'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size:13px; line-height:22px; resize:vertical; }
+.code-editor-input :deep(textarea) { min-height:360px; padding:20px; color:#1e293b; caret-color:#2563eb; background:#f8fafc; border:0; border-radius:0; font-family:'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size:13px; line-height:22px; resize:vertical; }
 .revision-operations { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .revision-diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .revision-diff pre { padding: 10px; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f5f7fb; font-size: 12px; }
@@ -1255,12 +1254,12 @@ onMounted(fetchData);
 }
 
 /* The alert sits between the header rule and the mode switch. Both
-   neighbours are 20px away from it, so the alert reads as a band that
-   belongs to neither. The header carries an extra 20px of margin that
+   neighbours are 16px away from it, so the alert reads as a band that
+   belongs to neither. The header carries an extra 16px of margin that
    would otherwise push the alert away from the rule above; the negative
    top margin cancels it and equalises the two gaps. */
 .feedback-context {
-  margin: -20px 0 0;
+  margin: -16px 0 0;
 }
 
 .page-title {
@@ -1752,31 +1751,6 @@ onMounted(fetchData);
   }
 }
 
-.function-chip {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  max-width: 100%;
-  padding: 4px 7px;
-  color: #7a4c0f;
-  background: #fff8eb;
-  border: 1px solid #f4ddb1;
-  border-radius: 5px;
-}
-
-.function-chip code {
-  overflow: hidden;
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.function-chip__symbol {
-  font-weight: 800;
-  line-height: 1;
-}
-
 .decision-logic {
   display: flex;
   gap: 10px;
@@ -1886,24 +1860,24 @@ onMounted(fetchData);
   --rf-ink: #0f172a;
   --rf-muted: #64748b;
   --rf-line: #e2e8f0;
-  gap: 20px;
+  gap: 16px;
   min-width: 0;
   padding: 24px clamp(16px, 2vw, 32px) 40px;
   color: var(--rf-ink);
   background: #f5f7fb;
 }
 .page-title {
-  gap: 16px;
+  gap: 12px;
   align-items: center;
-  min-height: 92px;
-  padding: 4px 0 18px;
+  min-height: 64px;
+  padding: 0 0 10px;
   border-bottom: 1px solid #e2e8f0;
 }
 .page-title__icon {
   display: grid;
-  flex: 0 0 40px;
-  width: 40px;
-  height: 40px;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
   place-items: center;
   color: #0e7490;
   background: #ecfeff;
@@ -1911,8 +1885,8 @@ onMounted(fetchData);
   border-radius: 8px;
 }
 .page-title__copy { min-width: 0; }
-.title-main { margin: 0; color: #0f172a; font-size: 28px; font-weight: 650; line-height: 1.18; letter-spacing: -0.015em; }
-.title-sub { margin: 5px 0 0; color: #475569; font-size: 13px; line-height: 20px; }
+.title-main { margin: 0; color: #0f172a; font-size: 26px; font-weight: 650; line-height: 1.15; letter-spacing: -0.015em; }
+.title-sub { margin: 2px 0 0; color: #475569; font-size: 13px; line-height: 18px; }
 /* ---------- Mode switch ----------
    The segmented control used to shrink-wrap its content, so its right edge
    stopped 20px short of the card below it, and the two options shared a
@@ -1937,7 +1911,7 @@ onMounted(fetchData);
 .compile-mode :deep(.el-radio-button__inner) {
   display: flex;
   width: 100%;
-  height: 34px;
+  height: 32px;
   padding: 0 12px;
   align-items: center;
   justify-content: center;
@@ -1987,7 +1961,7 @@ onMounted(fetchData);
 .search-bar :deep(.el-input__wrapper), .search-bar :deep(.el-select__wrapper) { min-height: 40px; border-radius: 8px; }
 .search-actions .el-button { flex: 1; min-width: 0; height: 36px; margin-left: 0; }
 .rule-list { gap: 0; max-height: min(60vh, 650px); }
-.rule-item { position: relative; padding: 14px 12px; background: white; border: 0; border-bottom: 1px solid #eef2f6; border-radius: 0; box-shadow: none; transition: background 120ms ease, color 120ms ease; }
+.rule-item { position: relative; min-height: 84px; padding: 16px 14px; background: white; border: 0; border-bottom: 1px solid #eef2f6; border-radius: 0; box-shadow: none; transition: background 120ms ease, color 120ms ease; }
 .rule-item:hover { background: #f8fafc; border-color: #eef2f6; box-shadow: none; }
 .rule-item.active, .rule-item.active:hover { background: #eff6ff; border-color: #eef2f6; box-shadow: inset 3px 0 #2563eb; }
 .rule-item__top { gap: 8px; line-height: 1.5; }
@@ -2097,7 +2071,7 @@ onMounted(fetchData);
 .pager :deep(.el-pagination .btn-next:hover) { color: #2563eb; }
 .right-panel .panel-header :deep(.el-tag) { border-radius: 6px; }
 .pipeline-section { gap: 14px; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: none; }
-.pipeline-section:has(.irr-summary) { gap: 15px; border-color: #e2e8f0; border-radius: 10px; box-shadow: none; }
+.pipeline-section:has(.irr-summary) { gap: 10px; padding: 16px 18px; border-color: #e2e8f0; border-radius: 10px; box-shadow: none; }
 .section-heading { min-height: 24px; gap: 12px; align-items: center; }
 .section-title { min-width: 0; color: #0f172a; font-size: 16px; font-weight: 600; line-height: 24px; }
 .pipeline-section:has(.irr-summary) .section-title { font-size: 14px; color: #475569; }
@@ -2106,7 +2080,7 @@ onMounted(fetchData);
 .irr-rule-name { min-width: 0; color: #0f172a; font-size: 20px; font-weight: 600; line-height: 28px; overflow-wrap: anywhere; }
 .irr-summary { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; }
 .irr-field { gap: 6px; padding: 0; background: transparent; border: 0; }
-.irr-field--condition { grid-column: 1 / -1; gap: 7px; padding: 16px; background: #f8fafc; border-radius: 8px; }
+.irr-field--condition { grid-column: 1 / -1; gap: 6px; padding: 12px 14px; background: #f8fafc; border-radius: 8px; }
 .irr-field .label { color: #64748b; font-size: 12px; font-weight: 500; }
 .irr-field strong { color: #0f172a; font-size: 14px; line-height: 22px; }
 .irr-field :deep(.el-tag) { align-self: flex-start; color: #475569; background: #fff; border-color: #dce3ee; }
@@ -2133,17 +2107,27 @@ onMounted(fetchData);
 .binding-cell { color: #334155; overflow-wrap: anywhere; }
 .binding-cell__icon--source { color: #0e7490; }
 .binding-cell__icon--field { color: #64748b; }
-.function-chip { max-width: 100%; color: #475569; background: #f1f5f9; border: 0; border-radius: 5px; white-space: nowrap; }
-.function-chip code { white-space: nowrap; overflow-wrap: normal; word-break: normal; text-overflow: clip; font-size: 12px; }
 .decision-logic { display: block; margin-top: 2px; padding: 16px; background: #f5f3ff; border: 1px solid #e4dffb; border-radius: 8px; }
 .decision-logic__title { display: inline-flex; gap: 8px; align-items: center; color: #4338ca; font-size: 13px; }
 .decision-logic .expression-box { min-height: 0; width: 100%; margin-top: 8px; padding: 0; color: #3730a3; background: transparent; border: 0; }
 .decision-logic .expression-box code { color: #3730a3; font-size: 14px; line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .generated-program-section { overflow: hidden; padding: 0; }
-.generated-program-section .section-heading { padding: 18px 20px 0; }
+.generated-program-section .section-heading { justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
 .generated-program-section .preview-note { padding: 0 20px; color: #475569; font-size: 12px; line-height: 18px; }
-.code-box { flex: none; min-height: 240px; max-height: 360px; margin: 0; color: #dce6f3; background: #111c30; border: 1px solid #24324a; border-radius: 0 0 11px 11px; }
-.code-box pre { padding: 20px; color: #dce6f3; font-size: 13px; line-height: 22px; white-space: pre; word-break: normal; }
+.generated-program-section__actions { display: flex; gap: 12px; align-items: center; }
+.intermediate-button { min-height: 34px; color: #334155; background: #fff; border-color: #cbd5e1; border-radius: 7px; }
+.intermediate-button:hover { color: #1d4ed8; background: #eff6ff; border-color: #93c5fd; }
+.intermediate-button svg { margin-right: 7px; }
+.code-box { flex: none; min-height: 248px; max-height: 424px; margin: 0; color: #1e293b; background: linear-gradient(180deg, #fff 0%, #f8fafc 100%); border: 0; border-radius: 0 0 11px 11px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 75%); }
+.code-box pre { padding: 22px 24px; color: #1e293b; font-size: 13px; line-height: 22px; white-space: pre; word-break: normal; tab-size: 4; }
+.intermediate-dialog__header { display: flex; gap: 12px; align-items: center; }
+.intermediate-dialog__header .section-icon { display: grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; color: #4338ca; background: #eef2ff; border-radius: 9px; }
+.intermediate-dialog__title { color: #0f172a; font-size: 17px; font-weight: 650; line-height: 24px; }
+.intermediate-dialog__subtitle { margin-top: 2px; color: #64748b; font-size: 12px; line-height: 18px; }
+.intermediate-dialog :deep(.el-dialog) { max-width: 1320px; border-radius: 12px; }
+.intermediate-dialog :deep(.el-dialog__header) { padding: 18px 20px 14px; border-bottom: 1px solid #e2e8f0; }
+.intermediate-dialog :deep(.el-dialog__body) { max-height: calc(92vh - 90px); padding: 18px 20px 20px; overflow-y: auto; }
+.intermediate-dialog .decision-logic { margin-top: 16px; }
 .batch-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 4px 0; }
 .batch-metrics > span { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px; border-right: 1px solid #e2e8f0; }
 .batch-metrics > span:last-child { border-right: 0; }
@@ -2173,8 +2157,11 @@ onMounted(fetchData);
 @media (max-width: 768px) {
   .page-title { align-items: flex-start; flex-wrap: wrap; }
   .title-main { font-size: 24px; }
-  .page-title__icon { width: 40px; height: 40px; border-radius: 12px; }
+  .page-title__icon { width: 36px; height: 36px; border-radius: 10px; }
   .toolbar__primary, .toolbar__secondary { width: 100%; }
+  .generated-program-section .section-heading { align-items: flex-start; flex-direction: column; }
+  .generated-program-section__actions { width: 100%; align-items: flex-start; flex-direction: column; }
+  .intermediate-button { width: 100%; }
   .batch-metrics { grid-template-columns: minmax(0, 1fr); }
   .batch-metrics > span:nth-child(2) { border-right: 0; }
 }

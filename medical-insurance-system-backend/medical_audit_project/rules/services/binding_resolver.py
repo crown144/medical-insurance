@@ -513,7 +513,10 @@ def _derive_charge_profile(
                 },
             }
     if category in {'duplicate charge', '重复收费'} and any(
-        marker in full_text for marker in ('同日', '单日', '同一自然日', 'same day', 'calendar day')
+        marker in full_text for marker in (
+            '同日', '单日', '同一自然日', '同时收费',
+            'same day', 'calendar day', 'charged simultaneously',
+        )
     ):
         related_match = re.search(r'不得与[“"\']?(.+?)[”"\']?同时收费', condition)
         related = related_match.group(1).strip() if related_match else ''
@@ -527,6 +530,20 @@ def _derive_charge_profile(
                 )
         if not related:
             english_match = re.search(r'(?:with|and)\s+(.+?)\s+(?:on|during)\s+the\s+same\s+day', condition, re.I)
+            related = english_match.group(1).strip() if english_match else ''
+        if not related:
+            english_match = re.search(
+                r'on\s+(?:the\s+)?same\s+(?:calendar\s+)?day\s+as\s+(?:the\s+)?(.+?)(?:[.;]|$)',
+                condition,
+                re.I,
+            )
+            related = english_match.group(1).strip() if english_match else ''
+        if not related:
+            english_match = re.search(
+                r'(?:together|simultaneously)\s+with\s+(?:the\s+)?(.+?)(?:\s+on\s+(?:the\s+)?same\s+(?:calendar\s+)?day)?(?:[.;]|$)',
+                condition,
+                re.I,
+            )
             related = english_match.group(1).strip() if english_match else ''
         if related:
             return {

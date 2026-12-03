@@ -63,18 +63,32 @@ aside.bg-sidebar a img {
   height: 36px;
 }
 
+aside.bg-sidebar > div:first-of-type a {
+  overflow: visible;
+}
+
 .ruleflow-brand {
   display: flex;
+  width: 100%;
   min-width: 0;
+  padding-top: 16px;
   flex-direction: column;
   justify-content: center;
   line-height: 1.15;
 }
 
+.ruleflow-brand::after {
+  width: 100%;
+  height: 1px;
+  margin-top: 6px;
+  background: var(--rf-border-default);
+  content: '';
+}
+
 .ruleflow-brand__name {
   overflow: hidden;
   color: var(--rf-text);
-  font-size: 17px;
+  font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.02em;
   text-overflow: ellipsis;
@@ -86,6 +100,7 @@ aside.bg-sidebar a img {
   color: var(--rf-text-3);
   font-size: 10px;
   font-weight: 600;
+  line-height: 1.25;
   letter-spacing: 0.045em;
   text-overflow: ellipsis;
   text-transform: uppercase;

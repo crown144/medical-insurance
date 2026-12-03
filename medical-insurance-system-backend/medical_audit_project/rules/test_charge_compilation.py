@@ -45,6 +45,26 @@ class ChargeCompilationTests(unittest.TestCase):
         self.assertEqual(execute_compiled_plan(compliant, plan)['review_status'], 'compliant')
         self.assertIn('charge_same_day', result.tool_schema)
 
+    def test_english_same_day_as_relation_compiles(self):
+        _, plan = self.compile(
+            'Duplicate Charge', 'Emergency Monitoring Fee',
+            'Emergency Monitoring Fee may not be charged on the same day as the General Ward Bed Fee.',
+        )
+        runtime = plan['constraints'][0]['runtime']
+        self.assertEqual(runtime['mode'], 'charge_same_day_relation')
+        self.assertIn('Emergency Monitoring Fee', runtime['target_match_values'])
+        self.assertIn('General Ward Bed Fee', runtime['related_match_values'])
+
+    def test_imported_emergency_monitoring_rule_without_explicit_day_compiles(self):
+        _, plan = self.compile(
+            '重复收费', '急诊监护费',
+            '不得与普通病房床位费同时收费',
+        )
+        runtime = plan['constraints'][0]['runtime']
+        self.assertEqual(runtime['mode'], 'charge_same_day_relation')
+        self.assertIn('急诊监护费', runtime['target_match_values'])
+        self.assertIn('普通病房床位费', runtime['related_match_values'])
+
     def test_rolling_frequency_limit_compiles_and_executes(self):
         _, plan = self.compile(
             'Excessive Frequency Billing', '糖化血红蛋白测定',

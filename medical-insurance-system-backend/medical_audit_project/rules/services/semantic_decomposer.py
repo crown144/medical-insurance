@@ -465,7 +465,10 @@ def fallback_decomposition(irr: dict[str, str]) -> dict[str, Any]:
             atoms = [{'id': 'A1', 'normalized_constraint': 'The applicable surcharge must satisfy its policy limit.', 'source_span': source}]
             logic = 'A1'
     elif ('重复收费' in category or 'duplicate charge' in category) and any(
-        marker in lowered for marker in ('单日', '同日', '同一自然日', 'same day', 'calendar day')
+        marker in lowered for marker in (
+            '单日', '同日', '同一自然日', '同时收费',
+            'same day', 'calendar day', 'charged simultaneously',
+        )
     ):
         atoms = [{
             'id': 'A1',

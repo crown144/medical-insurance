@@ -137,6 +137,10 @@ interface VbenLayoutProps {
    */
   sidebarHidden?: boolean;
   /**
+   * 侧边栏品牌区域高度；未设置时与 headerHeight 保持一致
+   */
+  sidebarHeaderHeight?: number;
+  /**
    * 混合侧边栏宽度
    * @default 80
    */

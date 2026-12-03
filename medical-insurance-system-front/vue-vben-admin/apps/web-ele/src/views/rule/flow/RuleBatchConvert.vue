@@ -141,6 +141,17 @@ const compilationSummary = ref<null | {
   failed: Array<{ name: string; message: string }>;
 }>(null);
 const hospitalCompiling = ref(false);
+const compilationProcessed = computed(() => {
+  const summary = compilationSummary.value;
+  if (!summary) return 0;
+  return hospitalCompiling.value
+    ? Math.min(summary.total, summary.compiled + summary.failed.length)
+    : summary.total;
+});
+const compilationProgress = computed(() => {
+  const total = compilationSummary.value?.total || 0;
+  return total ? Math.round((compilationProcessed.value * 100) / total) : 100;
+});
 const traceDialogVisible = ref(false);
 const traceRule = ref<ExtractedRule | null>(null);
 
@@ -907,9 +918,65 @@ onUnmounted(() => {
           </div>
 
           <section v-if="isHospitalUpload && compilationSummary" class="hospital-compilation-summary">
-            <div><span class="section-icon"><FileSearch :size="18" aria-hidden="true" /></span><div><strong>Audit Library Update</strong><p v-if="hospitalCompiling">Compiling rules: {{ compilationSummary.compiled }} of {{ compilationSummary.total }} completed.</p><p v-else-if="compilationSummary.total">{{ compilationSummary.compiled }} of {{ compilationSummary.total }} new rules are ready for Task Execution.</p><p v-else>No new rules were added; the selected rules are already in the audit library.</p></div></div>
-            <el-alert v-if="compilationSummary.failed.length" type="warning" :closable="false" show-icon title="Some rules need Rule Engineer review"><ul><li v-for="item in compilationSummary.failed" :key="item.name"><strong>{{ item.name }}:</strong> {{ item.message }}</li></ul></el-alert>
-            <el-button type="primary" :disabled="hospitalCompiling" @click="returnToTaskExecution">Return to Task Execution</el-button>
+            <header class="hospital-summary__header">
+              <div class="hospital-summary__title">
+                <span class="section-icon"><FileSearch :size="18" aria-hidden="true" /></span>
+                <div>
+                  <strong>Audit Library Update</strong>
+                  <p>Import and compilation results for the selected policy rules.</p>
+                </div>
+              </div>
+              <el-tag :type="hospitalCompiling ? 'warning' : compilationSummary.failed.length ? 'warning' : 'success'" effect="light">
+                {{ hospitalCompiling ? 'Compiling' : compilationSummary.failed.length ? 'Completed with review' : 'Completed' }}
+              </el-tag>
+            </header>
+
+            <div class="hospital-summary__body">
+              <div class="hospital-summary__metrics">
+                <span><small>New Rules</small><strong>{{ compilationSummary.total }}</strong></span>
+                <span><small>Compiled</small><strong>{{ compilationSummary.compiled }}</strong></span>
+                <span><small>Needs Review</small><strong>{{ compilationSummary.failed.length }}</strong></span>
+                <span><small>Processed</small><strong>{{ compilationProcessed }} / {{ compilationSummary.total }}</strong></span>
+              </div>
+
+              <div v-if="compilationSummary.total" class="hospital-summary__progress">
+                <div><span>Compilation Progress</span><strong>{{ compilationProgress }}%</strong></div>
+                <el-progress :percentage="compilationProgress" :show-text="false" />
+              </div>
+
+              <div
+                class="hospital-summary__message"
+                :class="{
+                  'hospital-summary__message--empty': !compilationSummary.total,
+                  'hospital-summary__message--warning': compilationSummary.failed.length,
+                }"
+              >
+                <strong v-if="hospitalCompiling">Compiling imported rules</strong>
+                <strong v-else-if="!compilationSummary.total">No new rules added</strong>
+                <strong v-else-if="compilationSummary.failed.length">Compilation completed with items to review</strong>
+                <strong v-else>Rules are ready for Task Execution</strong>
+                <p v-if="hospitalCompiling">{{ compilationProcessed }} of {{ compilationSummary.total }} rules have been processed.</p>
+                <p v-else-if="!compilationSummary.total">The selected rules are already available in the audit library.</p>
+                <p v-else>{{ compilationSummary.compiled }} of {{ compilationSummary.total }} new rules were compiled successfully.</p>
+              </div>
+
+              <el-alert
+                v-if="compilationSummary.failed.length"
+                class="hospital-summary__alert"
+                type="warning"
+                :closable="false"
+                show-icon
+                title="Some rules need Rule Engineer review"
+              >
+                <ul>
+                  <li v-for="item in compilationSummary.failed" :key="item.name"><strong>{{ item.name }}:</strong> {{ item.message }}</li>
+                </ul>
+              </el-alert>
+            </div>
+
+            <footer class="hospital-summary__footer">
+              <el-button type="primary" :disabled="hospitalCompiling" @click="returnToTaskExecution">Return to Task Execution</el-button>
+            </footer>
           </section>
 
           <el-empty
@@ -1335,11 +1402,11 @@ onUnmounted(() => {
 /* Match the Rule Compilation workspace while keeping Discovery's source color. */
 .page-wrap { --rf-ink:#0f172a; --rf-muted:#64748b; --rf-line:#e2e8f0; box-sizing:border-box; padding:24px clamp(16px,2vw,32px) 40px; color:var(--rf-ink); background:#f5f7fb; }
 .content-card { padding:0; background:transparent; border:0; border-radius:0; box-shadow:none; }
-.page-title { gap:16px; align-items:center; min-height:92px; padding:4px 0 18px; margin-bottom:20px; border-bottom:1px solid #e2e8f0; }
-.page-title__icon { display:grid; flex:0 0 40px; width:40px; height:40px; place-items:center; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:8px; }
+.page-title { gap:12px; align-items:center; min-height:64px; padding:0 0 10px; margin-bottom:16px; border-bottom:1px solid #e2e8f0; }
+.page-title__icon { display:grid; flex:0 0 36px; width:36px; height:36px; place-items:center; color:#0e7490; background:#ecfeff; border:1px solid #c8eaf0; border-radius:8px; }
 .title-copy { min-width:0; }
-.title-main { margin:0; color:#0f172a; font-size:28px; font-weight:650; line-height:1.18; letter-spacing:-.015em; }
-.title-sub { margin:5px 0 0; color:#475569; font-size:13px; line-height:20px; }
+.title-main { margin:0; color:#0f172a; font-size:26px; font-weight:650; line-height:1.15; letter-spacing:-.015em; }
+.title-sub { margin:2px 0 0; color:#475569; font-size:13px; line-height:18px; }
 .header-action { min-height:40px; margin-left:auto; padding:0 14px; color:#475569; border-color:#cbd5e1; border-radius:8px; font-size:14px; }
 .header-action svg, .form-actions svg, .result-actions svg, .tab-header .el-button svg, .extracted-rules-table .el-button svg { flex:none; margin-right:7px; }
 .main-tabs { background:transparent; border:0; box-shadow:none; }
@@ -1422,6 +1489,33 @@ onUnmounted(() => {
 .tab-header { gap:16px; margin-bottom:16px; }
 .tab-desc { margin-top:3px; color:#64748b; font-size:13px; line-height:20px; }
 .tab-header .el-button { min-height:36px; border-radius:8px; }
+.hospital-compilation-summary { margin-top:24px; overflow:hidden; background:#fff; border:1px solid #e2e8f0; border-radius:12px; }
+.hospital-summary__header { display:flex; gap:16px; align-items:center; justify-content:space-between; padding:16px 20px; background:#f8fafc; border-bottom:1px solid #e2e8f0; }
+.hospital-summary__title { display:flex; gap:12px; align-items:center; min-width:0; }
+.hospital-summary__title strong { color:#0f172a; font-size:16px; font-weight:600; line-height:24px; }
+.hospital-summary__title p { margin:2px 0 0; color:#64748b; font-size:12px; line-height:18px; }
+.hospital-summary__header :deep(.el-tag) { flex:none; border-radius:6px; font-weight:600; }
+.hospital-summary__body { display:flex; flex-direction:column; gap:16px; padding:20px; }
+.hospital-summary__metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:16px 0; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; }
+.hospital-summary__metrics > span { display:flex; min-width:0; flex-direction:column; gap:3px; padding:0 18px; border-right:1px solid #e2e8f0; }
+.hospital-summary__metrics > span:last-child { border-right:0; }
+.hospital-summary__metrics small { color:#64748b; font-size:12px; line-height:18px; }
+.hospital-summary__metrics strong { color:#0f172a; font-size:24px; font-weight:650; line-height:32px; font-variant-numeric:tabular-nums; }
+.hospital-summary__metrics > span:nth-child(2) strong { color:#15803d; }
+.hospital-summary__metrics > span:nth-child(3) strong { color:#b45309; }
+.hospital-summary__metrics > span:nth-child(4) strong { color:#2563eb; }
+.hospital-summary__progress > div { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; color:#475569; font-size:12px; }
+.hospital-summary__progress > div strong { color:#2563eb; font-variant-numeric:tabular-nums; }
+.hospital-summary__progress :deep(.el-progress-bar__outer) { height:7px !important; background:#e9eef5; }
+.hospital-summary__message { padding:14px 16px; background:#f0fdf4; border:1px solid #bbf7d0; border-left:3px solid #15803d; border-radius:8px; }
+.hospital-summary__message--empty { background:#f8fafc; border-color:#dbe3ee; border-left-color:#64748b; }
+.hospital-summary__message--warning { background:#fffbeb; border-color:#fde68a; border-left-color:#d97706; }
+.hospital-summary__message strong { color:#0f172a; font-size:14px; font-weight:600; }
+.hospital-summary__message p { margin:3px 0 0; color:#475569; font-size:13px; line-height:20px; }
+.hospital-summary__alert ul { margin:8px 0 0; padding-left:20px; }
+.hospital-summary__alert li { margin-top:4px; color:#475569; line-height:20px; overflow-wrap:anywhere; }
+.hospital-summary__footer { display:flex; justify-content:flex-end; padding:14px 20px; background:#fff; border-top:1px solid #e2e8f0; }
+.hospital-summary__footer .el-button { min-height:38px; margin:0; border-radius:8px; }
 .trace-location { padding:12px 14px; color:#0e7490; background:#ecfeff; border-left:3px solid #0e7490; border-radius:6px; font-size:13px; overflow-wrap:anywhere; }
 .trace-caption { color:#0f172a; font-size:15px; }
 .trace-record :deep(.el-descriptions__label) { color:#475569; background:#f8fafc; }
@@ -1440,11 +1534,14 @@ onUnmounted(() => {
   .upload-preview { height:240px; }
   .result-actions { margin-left:0; }
   .status-meta { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .hospital-summary__metrics { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:16px; }
+  .hospital-summary__metrics > span:nth-child(2) { border-right:0; }
+  .hospital-summary__metrics > span:nth-child(n+3) { padding-top:16px; border-top:1px solid #e2e8f0; }
 }
 @media (max-width: 768px) {
   .page-title { align-items:flex-start; flex-wrap:wrap; }
   .title-main { font-size:24px; }
-  .page-title__icon { width:40px; height:40px; border-radius:12px; }
+  .page-title__icon { width:36px; height:36px; border-radius:10px; }
   .header-action { margin-left:0; }
   .upload-panel { flex-direction:column; }
   .upload-box { flex-basis:auto; width:100%; }
@@ -1455,5 +1552,12 @@ onUnmounted(() => {
   .status-meta > span { padding:0 8px; }
   .status-meta strong { font-size:20px; }
   .result-actions .el-button { margin:0; }
+  .hospital-summary__header { align-items:flex-start; flex-direction:column; }
+  .hospital-summary__metrics { grid-template-columns:minmax(0,1fr); padding:0; row-gap:0; }
+  .hospital-summary__metrics > span { padding:12px 16px; border-right:0; border-top:1px solid #e2e8f0; }
+  .hospital-summary__metrics > span:first-child { border-top:0; }
+  .hospital-summary__metrics > span:nth-child(n+3) { padding-top:12px; }
+  .hospital-summary__footer { justify-content:stretch; }
+  .hospital-summary__footer .el-button { width:100%; }
 }
 </style>

@@ -30,7 +30,7 @@ async function switchRole(role: string) {
 </script>
 
 <template>
-  <BasicLayout>
+  <BasicLayout :sidebar-header-height="80">
     <template #logo-text>
       <span class="ruleflow-brand">
         <span class="ruleflow-brand__name">RuleFlow</span>
