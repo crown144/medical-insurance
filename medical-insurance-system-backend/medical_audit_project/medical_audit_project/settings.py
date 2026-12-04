@@ -215,14 +215,14 @@ import os as _os
 # )
 RULE_IMPORT_LLM_API_KEY = _os.environ.get('RULE_IMPORT_LLM_API_KEY', '')
 RULE_IMPORT_LLM_BASE_URL = _os.environ.get(
-    'RULE_IMPORT_LLM_BASE_URL', 'https://ws-a96ee3qy6pgzobqq.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+    'RULE_IMPORT_LLM_BASE_URL', 'https://api.deepseek.com',
 )
 
 RULE_IMPORT_LLM_MODEL_HEADER = _os.environ.get(
-    'RULE_IMPORT_LLM_MODEL_HEADER', 'qwen3.7-flash',
+    'RULE_IMPORT_LLM_MODEL_HEADER', 'deepseek-flash',
 )
 RULE_IMPORT_LLM_MODEL_EXTRACT = _os.environ.get(
-    'RULE_IMPORT_LLM_MODEL_EXTRACT', 'qwen3.7-flash',
+    'RULE_IMPORT_LLM_MODEL_EXTRACT', 'deepseek-flash',
 )
 
 # 单次 LLM 请求超时(秒)
@@ -264,7 +264,7 @@ RULE_COMPILE_LLM_BASE_URL = _os.environ.get(
         'AGENTA_BASE_URL',
         _os.environ.get(
             'DASHSCOPE_BASE_URL',
-            'https://ws-a96ee3qy6pgzobqq.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+            'https://api.deepseek.com',
         ),
     ),
 )
@@ -272,7 +272,7 @@ RULE_COMPILE_LLM_MODEL = _os.environ.get(
     'RULE_COMPILE_LLM_MODEL',
     _os.environ.get(
         'AGENTA_MODEL',
-        _os.environ.get('DASHSCOPE_MODEL', 'qwen3.7-flash'),
+        _os.environ.get('DASHSCOPE_MODEL', 'deepseek-flash'),
     ),
 )
 RULE_COMPILE_LLM_MAX_TOKENS = int(

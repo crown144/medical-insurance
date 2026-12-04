@@ -29,6 +29,17 @@ RULE_TYPES = [
     "OTHER",
 ]
 
+SOURCE_ROW_ID = '_source_row_id'
+OBJECT_FIELDS = [
+    '药品名称', '药品通用名', '项目名称', '医疗服务项目名称',
+    '收费项目名称', '诊疗项目名称', '耗材名称', '名称',
+]
+CONSTRAINT_FIELDS = [
+    '备注', '说明', '项目内涵', '限制条件', '支付条件',
+    '限定支付范围', '医保支付标准', '计价单位', '除外内容',
+    '违规检出逻辑', '逻辑依据',
+]
+
 TERM_TRANSLATIONS = {
     '艾普拉唑': 'Ilaprazole',
     '醋酸钙': 'Calcium acetate tablets',
@@ -281,6 +292,10 @@ def build_prompt(headers, rows):
     - 不得同时收费
     - 不得重复收费
 
+    Constraint Object只能有一个：必须使用当前原始行中“项目名称”等对象字段对应的主收费项目。
+    与主项目互斥、包含或不得同时收费的其他项目，只能写入Constraint Value，不能作为第二个Constraint Object，
+    也不能把“项目A、项目B”拼接后共同写入Constraint Object。
+
     违规表现：
     同类项目重复收费。
 
@@ -327,6 +342,7 @@ def build_prompt(headers, rows):
 
     [
     {{
+        "source_row_id":0,
         "rule_type":"",
         "constrained_object":"",
         "constrained_object_en":"",
@@ -337,6 +353,16 @@ def build_prompt(headers, rows):
     ]
     
     要求：
+
+    0.source_row_id必须原样复制输入行中的_source_row_id，用于标识规则来源行。
+
+    同一个source_row_id、同一个constrained_object只能输出一条规则。
+    同一行中的价格、加收或减收标准、计价单位、支付标准等内容必须合并到同一个constraint_value中，不得拆成多条规则。
+    例如，同一行同时包含“基准价格13元”和“计价单位为项”时，应合并为一条PRICE_LIMIT规则。
+    只有同一原始行明确描述了多个不同的约束对象时，才允许输出多条规则。
+
+    对DUPLICATE_CHARGE，Constraint Object只能有一个，并且同一个source_row_id只能输出一条重复收费规则。
+    主收费项目填写到constrained_object；与它关联的其他项目及“不得同时收费”等关系全部填写到constraint_value。
 
     1.rule_type必须从枚举中选择,或者文本中有明确的规则类型
         -如果判断不属于以上6类并且文本中有明确的规则类型,则可以采取文本中的规则类型作为规则类型
@@ -355,7 +381,7 @@ def build_prompt(headers, rows):
 
     4.constrained_object_en 和 constraint_value_en 必须是英文翻译，分别对应 constrained_object 和 constraint_value。英文必须自然、简洁、适合前端直接展示。
 
-    5.evidence直接返回触发规则的原始JSON行
+    5.evidence直接返回触发规则的原始JSON行，但不要包含内部字段_source_row_id
 
     6.不要解释
 
@@ -380,12 +406,160 @@ def _first_non_empty(row, field_names):
     return ''
 
 
+def _clean_evidence(value):
+    if not isinstance(value, dict):
+        return {}
+    return {key: item for key, item in value.items() if key != SOURCE_ROW_ID}
+
+
+def _normalized_merge_key(value):
+    return re.sub(r'[\s,，;；。.:：]+', '', str(value or '')).casefold()
+
+
+def _merge_text_values(values, separator):
+    """Merge complementary constraints while removing repeated fragments."""
+    merged = []
+    for raw in values:
+        value = str(raw or '').strip().strip('；; ')
+        key = _normalized_merge_key(value)
+        if not key:
+            continue
+        handled = False
+        for index, existing in enumerate(merged):
+            existing_key = _normalized_merge_key(existing)
+            if key == existing_key or key in existing_key:
+                handled = True
+                break
+            if existing_key in key:
+                merged[index] = value
+                handled = True
+                break
+        if not handled:
+            merged.append(value)
+    return separator.join(merged)
+
+
+def _resolve_source_row_id(rule, indexed_rows):
+    valid_ids = {row[SOURCE_ROW_ID] for row in indexed_rows}
+    evidence = rule.get('evidence') if isinstance(rule.get('evidence'), dict) else {}
+    candidate = rule.get('source_row_id', evidence.get(SOURCE_ROW_ID))
+    try:
+        candidate = int(candidate)
+    except (TypeError, ValueError):
+        candidate = None
+    if candidate in valid_ids:
+        return candidate
+
+    clean_evidence = _clean_evidence(evidence)
+    if clean_evidence:
+        for row in indexed_rows:
+            original = _clean_evidence(row)
+            if clean_evidence == original:
+                return row[SOURCE_ROW_ID]
+            if all(str(original.get(key, '')) == str(value)
+                   for key, value in clean_evidence.items()):
+                return row[SOURCE_ROW_ID]
+
+    constrained_object = _normalized_merge_key(rule.get('constrained_object'))
+    if constrained_object:
+        matches = [
+            row[SOURCE_ROW_ID] for row in indexed_rows
+            if _normalized_merge_key(_first_non_empty(row, OBJECT_FIELDS))
+            == constrained_object
+        ]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+def _consolidate_rules_by_source_row(rules, indexed_rows):
+    """Enforce one rule per source row and constrained object."""
+    rows_by_id = {row[SOURCE_ROW_ID]: _clean_evidence(row) for row in indexed_rows}
+    groups = {}
+    for order, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        source_row_id = _resolve_source_row_id(rule, indexed_rows)
+        rule = dict(rule)
+        inferred_type = _infer_rule_type(
+            f"{rule.get('constrained_object', '')} {rule.get('constraint_value', '')}",
+        )
+        # A duplicate-charge relation may mention multiple projects, but the
+        # source row's project is the single constrained object. Related
+        # projects belong in the constraint text, not in separate rules.
+        if inferred_type == 'DUPLICATE_CHARGE' and source_row_id is not None:
+            source_object = _first_non_empty(
+                rows_by_id.get(source_row_id, {}),
+                OBJECT_FIELDS,
+            )
+            if source_object:
+                original_object = str(rule.get('constrained_object') or '').strip()
+                if original_object != source_object:
+                    translated_object = translate_rule_text(source_object)
+                    rule['constrained_object_en'] = translated_object or str(
+                        rule.get('constrained_object_en') or '',
+                    ).strip()
+                rule['constrained_object'] = source_object
+        object_key = _normalized_merge_key(rule.get('constrained_object'))
+        if source_row_id is None:
+            evidence_key = json.dumps(
+                _clean_evidence(rule.get('evidence')),
+                ensure_ascii=False,
+                sort_keys=True,
+                default=str,
+            )
+            source_key = f'evidence:{evidence_key}' if evidence_key != '{}' else f'output:{order}'
+        else:
+            source_key = f'row:{source_row_id}'
+        groups.setdefault((source_key, object_key), []).append((rule, source_row_id))
+
+    consolidated = []
+    for grouped in groups.values():
+        group_rules = [item[0] for item in grouped]
+        source_row_id = grouped[0][1]
+        base = dict(group_rules[0])
+        constraint_value = _merge_text_values(
+            [item.get('constraint_value') for item in group_rules],
+            '；',
+        )
+        constraint_value_en = _merge_text_values(
+            [item.get('constraint_value_en') for item in group_rules],
+            '; ',
+        )
+        inferred_type = _infer_rule_type(
+            f"{base.get('constrained_object', '')} {constraint_value}",
+        )
+        available_types = [
+            str(item.get('rule_type') or '').strip() for item in group_rules
+            if str(item.get('rule_type') or '').strip()
+        ]
+        if inferred_type != 'OTHER':
+            base['rule_type'] = inferred_type
+        else:
+            base['rule_type'] = next(
+                (item for item in available_types if item != 'OTHER'),
+                available_types[0] if available_types else 'OTHER',
+            )
+        base['constraint_value'] = constraint_value
+        base['constraint_value_en'] = constraint_value_en
+        base['evidence'] = (
+            rows_by_id.get(source_row_id)
+            or _clean_evidence(base.get('evidence'))
+        )
+        base.pop('source_row_id', None)
+        consolidated.append(base)
+    return consolidated
+
+
 def _infer_rule_type(text):
     if any(k in text for k in ['限', '适应症', '二线', '年龄', '科室', '疾病', '诊断']):
         return 'DRUG_RESTRICTION'
     if any(k in text for k in ['每日', '每天', '每次', '频次', '不超过', '限次', '次数']):
         return 'FREQUENCY_LIMIT'
-    if any(k in text for k in ['不得同时', '不得重复', '重复', '包含', '另收', '不另收']):
+    if any(k in text for k in [
+            '不得同时', '不得与', '同时收费', '不得重复',
+            '重复', '包含', '另收', '不另收',
+    ]):
         return 'DUPLICATE_CHARGE'
     if any(k in text for k in ['加收', '减收', '价格', '收费', '标准', '单价', '元']):
         return 'PRICE_LIMIT'
@@ -398,18 +572,9 @@ def _infer_rule_type(text):
 
 def _fallback_extract_rules_from_rows(rows):
     rules = []
-    object_fields = [
-        '药品名称', '药品通用名', '项目名称', '医疗服务项目名称',
-        '收费项目名称', '诊疗项目名称', '耗材名称', '名称',
-    ]
-    constraint_fields = [
-        '备注', '说明', '项目内涵', '限制条件', '支付条件',
-        '限定支付范围', '医保支付标准', '计价单位', '除外内容',
-        '违规检出逻辑', '逻辑依据',
-    ]
     for row in rows:
-        constrained_object = _first_non_empty(row, object_fields)
-        constraint_value = _first_non_empty(row, constraint_fields)
+        constrained_object = _first_non_empty(row, OBJECT_FIELDS)
+        constraint_value = _first_non_empty(row, CONSTRAINT_FIELDS)
         if not constraint_value:
             continue
         rules.append({
@@ -418,7 +583,8 @@ def _fallback_extract_rules_from_rows(rows):
             'constrained_object_en': translate_rule_text(constrained_object),
             'constraint_value': constraint_value,
             'constraint_value_en': translate_rule_text(constraint_value),
-            'evidence': row,
+            'evidence': _clean_evidence(row),
+            'source_row_id': row.get(SOURCE_ROW_ID),
             'fallback': True,
         })
     return rules
@@ -426,9 +592,13 @@ def _fallback_extract_rules_from_rows(rows):
 
 def extract_rules_from_table(table, max_rows_per_table=40, chunk_size=20):
     rows = table.get("rows", [])[:max_rows_per_table]
+    indexed_rows = [
+        {**row, SOURCE_ROW_ID: index}
+        for index, row in enumerate(rows)
+    ]
     all_rules = []
-    for start in range(0, len(rows), chunk_size):
-        chunk = rows[start:start + chunk_size]
+    for start in range(0, len(indexed_rows), chunk_size):
+        chunk = indexed_rows[start:start + chunk_size]
         prompt = build_prompt(table["headers"], chunk)
         try:
             result = call_llm(prompt, model=get_extract_model())
@@ -460,7 +630,7 @@ def extract_rules_from_table(table, max_rows_per_table=40, chunk_size=20):
                     evidence_context,
                 )
             all_rules.extend(rules)
-    return all_rules
+    return _consolidate_rules_by_source_row(all_rules, indexed_rows)
 
 
 def extract_rules(tables, max_rows_per_table=40, chunk_size=20, progress_cb=None):

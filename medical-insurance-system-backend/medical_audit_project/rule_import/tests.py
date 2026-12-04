@@ -155,6 +155,98 @@ class OutputParsingTests(TestCase):
             'May not be charged on the same day as the general ward bed fee',
         )
 
+    @mock.patch('rule_import.services.rule_discovery.call_llm')
+    def test_rule_discovery_merges_multiple_outputs_from_the_same_row(self, mock_call_llm):
+        from .services.rule_discovery import extract_rules_from_table
+
+        evidence = {
+            '项目名称': '糖化血红蛋白测定',
+            '价格说明': '基准价格13元；免疫化学法加收10元，色谱法加收15元',
+            '计价单位': '项',
+        }
+        mock_call_llm.return_value = json.dumps([
+            {
+                'source_row_id': 0,
+                'rule_type': 'PRICE_LIMIT',
+                'constrained_object': '糖化血红蛋白测定',
+                'constrained_object_en': 'Glycated Hemoglobin Assay',
+                'constraint_value': '基准价格13元；免疫化学法加收10元，色谱法加收15元',
+                'constraint_value_en': 'Base price 13 yuan; add 10 yuan for immunochemical methods and 15 yuan for chromatographic methods',
+                'evidence': evidence,
+            },
+            {
+                'source_row_id': 0,
+                'rule_type': 'OTHER',
+                'constrained_object': '糖化血红蛋白测定',
+                'constrained_object_en': 'Glycated Hemoglobin Assay',
+                'constraint_value': '计价单位必须为项',
+                'constraint_value_en': 'Pricing unit must be item',
+                'evidence': evidence,
+            },
+        ], ensure_ascii=False)
+
+        rules = extract_rules_from_table({
+            'headers': list(evidence),
+            'rows': [evidence],
+        })
+
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]['rule_type'], 'PRICE_LIMIT')
+        self.assertEqual(
+            rules[0]['constraint_value'],
+            '基准价格13元；免疫化学法加收10元，色谱法加收15元；计价单位必须为项',
+        )
+        self.assertIn('Pricing unit must be item', rules[0]['constraint_value_en'])
+        self.assertNotIn('_source_row_id', rules[0]['evidence'])
+
+    @mock.patch('rule_import.services.rule_discovery.call_llm')
+    def test_duplicate_charge_uses_one_constraint_object_per_source_row(
+            self, mock_call_llm):
+        from .services.rule_discovery import extract_rules_from_table
+
+        mock_call_llm.return_value = json.dumps([
+            {
+                'source_row_id': 0,
+                'rule_type': 'DUPLICATE_CHARGE',
+                'constrained_object': '急诊监护费',
+                'constrained_object_en': 'Emergency monitoring fee',
+                'constraint_value': '单日不得与急诊诊查费同时收费',
+                'constraint_value_en': (
+                    'May not be charged on the same day as the emergency '
+                    'consultation fee'
+                ),
+                'evidence': {'项目名称': '急诊监护费'},
+            },
+            {
+                'source_row_id': 0,
+                'rule_type': 'DUPLICATE_CHARGE',
+                'constrained_object': '普通病房床位费',
+                'constrained_object_en': 'General ward bed fee',
+                'constraint_value': '单日不得与普通病房床位费同时收费',
+                'constraint_value_en': (
+                    'May not be charged on the same day as the general ward '
+                    'bed fee'
+                ),
+                'evidence': {'项目名称': '急诊监护费'},
+            },
+        ], ensure_ascii=False)
+
+        rules = extract_rules_from_table({
+            'headers': ['项目名称', '说明'],
+            'rows': [{
+                '项目名称': '急诊监护费',
+                '说明': (
+                    '单日不得与急诊诊查费或普通病房床位费同时收费'
+                ),
+            }],
+        })
+
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]['rule_type'], 'DUPLICATE_CHARGE')
+        self.assertEqual(rules[0]['constrained_object'], '急诊监护费')
+        self.assertIn('急诊诊查费', rules[0]['constraint_value'])
+        self.assertIn('普通病房床位费', rules[0]['constraint_value'])
+
     def test_save_is_idempotent_on_rerun(self):
         task = RuleImportTask.objects.create(task_name='t2')
         save_extracted_rules(task, SAMPLE_RULES)

@@ -263,6 +263,7 @@ def expand_supported_compound_atoms(value: dict[str, Any]) -> dict[str, Any]:
 
 def _demo_rule_kind(irr: dict[str, str]) -> str | None:
     object_text = irr.get('constraint_object', '').casefold()
+    category = irr.get('rule_category', '').casefold()
     aliases = {
         'ilaprazole': ('ilaprazole', '\u827e\u666e\u62c9\u5511'),
         'calcium_acetate': ('calcium acetate', '\u918b\u9178\u9499'),
@@ -271,6 +272,20 @@ def _demo_rule_kind(irr: dict[str, str]) -> str | None:
     for kind, values in aliases.items():
         if any(value.casefold() in object_text for value in values):
             return kind
+    is_glycated_hemoglobin = any(value in object_text for value in (
+        'glycated hemoglobin assay', 'glycated hemoglobin test',
+        '\u7cd6\u5316\u8840\u7ea2\u86cb\u767d\u6d4b\u5b9a',
+    ))
+    if is_glycated_hemoglobin:
+        if any(value in category for value in ('over-standard charge', '\u8d85\u6807\u51c6\u6536\u8d39')):
+            return 'glycated_hemoglobin_price'
+        if any(value in category for value in ('excessive frequency billing', '\u8d85\u9891\u6b21\u6536\u8d39')):
+            return 'glycated_hemoglobin_frequency'
+    if (
+        any(value in object_text for value in ('emergency monitoring fee', '\u6025\u8bca\u76d1\u62a4\u8d39'))
+        and any(value in category for value in ('duplicate charge', '\u91cd\u590d\u6536\u8d39'))
+    ):
+        return 'emergency_monitoring_duplicate'
     return None
 
 
@@ -373,6 +388,16 @@ def ensure_supported_policy_constraints(
     """Add required catalog-backed conditions that a semantic model omitted."""
     demo_kind = _demo_rule_kind(irr)
     if demo_kind is not None:
+        # The three charge-rule demos depend on exact numeric/relation
+        # parameters. Always rebuild those atoms from the policy text so an
+        # otherwise parseable model response cannot introduce a non-compilable
+        # same-time binding or silently change a limit.
+        if demo_kind in {
+            'glycated_hemoglobin_price',
+            'glycated_hemoglobin_frequency',
+            'emergency_monitoring_duplicate',
+        }:
+            return fallback_decomposition(irr)
         if demo_rule_semantics_complete(value, irr):
             return value
         return fallback_decomposition(irr)
@@ -466,13 +491,21 @@ def fallback_decomposition(irr: dict[str, str]) -> dict[str, Any]:
             logic = 'A1'
     elif ('重复收费' in category or 'duplicate charge' in category) and any(
         marker in lowered for marker in (
-            '单日', '同日', '同一自然日', '同时收费',
+            '单日', '同日', '同一自然日', '同时收费', '同时收取', '不得同时',
             'same day', 'calendar day', 'charged simultaneously',
         )
     ):
+        if any(marker in lowered for marker in ('普通病房床位费', 'general ward bed fee')):
+            related_item = 'General Ward Bed Fee'
+        elif any(marker in lowered for marker in ('急诊诊查费', 'emergency consultation fee')):
+            related_item = 'Emergency Consultation Fee'
+        else:
+            related_item = 'the prohibited related charge item'
         atoms = [{
             'id': 'A1',
-            'normalized_constraint': 'The audited charge item and the prohibited related item are charged on the same day.',
+            'normalized_constraint': (
+                f'The audited charge item and {related_item} are charged on the same calendar day.'
+            ),
             'source_span': source,
         }]
         logic = {'not': ['A1']}

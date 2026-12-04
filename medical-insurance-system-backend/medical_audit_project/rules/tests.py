@@ -892,6 +892,58 @@ class DeterministicCompilationTests(TestCase):
                 )
                 self.assertEqual(len(completed['atomic_constraints']), expected_count)
 
+    def test_charge_demo_rules_always_use_executable_templates(self):
+        incomplete = validate_decomposition({
+            'atomic_constraints': [{
+                'id': 'A1',
+                'normalized_constraint': 'The model returned a generic condition.',
+                'source_span': 'generic condition',
+            }],
+            'logic_tree': 'A1',
+        })
+        cases = [
+            (
+                {
+                    'rule_category': '超标准收费',
+                    'constraint_object': '糖化血红蛋白测定',
+                    'constraint_condition': '免疫化学法加收10元，色谱法加收15元',
+                },
+                2,
+                {'and': ['A1', 'A2']},
+            ),
+            (
+                {
+                    'rule_category': '超频次收费',
+                    'constraint_object': '糖化血红蛋白测定',
+                    'constraint_condition': '周期15天内最多支付1次，超出限定支付数量',
+                },
+                1,
+                'A1',
+            ),
+            (
+                {
+                    'rule_category': '重复收费',
+                    'constraint_object': '急诊监护费',
+                    'constraint_condition': (
+                        '项目内涵含监护、床位、诊查、护理，不得同时收取普通病房床位费'
+                    ),
+                },
+                1,
+                {'not': ['A1']},
+            ),
+        ]
+
+        for irr, atom_count, expected_logic in cases:
+            with self.subTest(irr=irr):
+                completed = ensure_supported_policy_constraints(incomplete, irr)
+                self.assertEqual(len(completed['atomic_constraints']), atom_count)
+                self.assertEqual(completed['logic_tree'], expected_logic)
+        emergency = ensure_supported_policy_constraints(incomplete, cases[-1][0])
+        self.assertIn(
+            'General Ward Bed Fee',
+            emergency['atomic_constraints'][0]['normalized_constraint'],
+        )
+
     def test_ilaprazole_second_line_generated_phrases_bind_to_prior_ppi(self):
         irr = {
             'rule_category': 'Restricted Medication Use',

@@ -501,7 +501,10 @@ def _derive_charge_profile(
             window_match = re.search(r'(\d+(?:\.\d+)?)\s*[- ]?day', full_text)
         maximum_match = re.search(r'(?:限制次数(?:为)?|最多(?:收费)?|不超过|上限(?:数量)?)\s*(\d+(?:\.\d+)?)', condition)
         if not maximum_match:
-            maximum_match = re.search(r'(?:max(?:imum)?|at most|no more than)\D*(\d+(?:\.\d+)?)', full_text)
+            maximum_match = re.search(
+                r'(?:max(?:imum)?|at most|no more than|must not exceed)\D*(\d+(?:\.\d+)?)',
+                f'{full_text} {normalized_atom}',
+            )
         if window_match and maximum_match:
             return {
                 'capability_id': 'charge_frequency_limit',
@@ -514,12 +517,18 @@ def _derive_charge_profile(
             }
     if category in {'duplicate charge', '重复收费'} and any(
         marker in full_text for marker in (
-            '同日', '单日', '同一自然日', '同时收费',
+            '同日', '单日', '同一自然日', '同时收费', '同时收取', '不得同时',
             'same day', 'calendar day', 'charged simultaneously',
         )
     ):
         related_match = re.search(r'不得与[“"\']?(.+?)[”"\']?同时收费', condition)
         related = related_match.group(1).strip() if related_match else ''
+        if not related:
+            related_match = re.search(
+                r'不得同时(?:收费|收取)[“"\']?(.+?)[”"\']?(?:[。；;]|$)',
+                condition,
+            )
+            related = related_match.group(1).strip() if related_match else ''
         if not related:
             pair_match = re.search(r'([^，,。；;]+?)与([^，,。；;]+?)不得同时收费', condition)
             if pair_match:
