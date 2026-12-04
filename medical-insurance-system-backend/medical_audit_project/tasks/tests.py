@@ -1,9 +1,45 @@
 from unittest.mock import patch
 
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIRequestFactory
 
 from .inhos_views import InhosNumbersAPIView, QueryParameterError, _build_query
+from .serializers import TaskSerializer
+from rules.models import Rule
+
+
+class TaskRuleSelectionTests(TestCase):
+    def create_rule(self, rule_id, rule_code):
+        return Rule.objects.create(
+            rule_id=rule_id,
+            drug_name=rule_id,
+            description='Test rule',
+            rule_code=rule_code,
+            type='超限定用药',
+        )
+
+    def test_compiled_rule_can_be_attached_to_task(self):
+        rule = self.create_rule('R-COMPILED', 'def execute_rule(ctx):\n    return True')
+        serializer = TaskSerializer(data={
+            'name': 'Compiled rule task',
+            'hospitalization_ids': ['CASE-1'],
+            'rule_ids': [rule.id],
+        })
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        task = serializer.save()
+        self.assertEqual(list(task.rules.values_list('id', flat=True)), [rule.id])
+
+    def test_uncompiled_rule_is_rejected(self):
+        rule = self.create_rule('R-NOT-COMPILED', '   ')
+        serializer = TaskSerializer(data={
+            'name': 'Uncompiled rule task',
+            'hospitalization_ids': ['CASE-1'],
+            'rule_ids': [rule.id],
+        })
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('Only compiled rules can be selected', str(serializer.errors['rule_ids'][0]))
 
 
 @override_settings(

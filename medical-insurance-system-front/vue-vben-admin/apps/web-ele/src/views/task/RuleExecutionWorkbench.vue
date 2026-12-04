@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { ElMessage } from 'element-plus';
-import { ArrowDown, ArrowLeft, BookOpenText, CircleCheckBig, ClipboardCheck, Download, FileSearch, FileText, History, Play, Search, Upload } from '@vben/icons';
+import { ArrowLeft, BookOpenText, CircleCheckBig, ClipboardCheck, Download, FileSearch, FileText, History, Play, Search, Upload } from '@vben/icons';
 
 import { baseRequestClient } from '#/api/request';
 import { getRuleNameEnglish, getRuleTypeLabel } from '#/config/rule-type';
@@ -25,6 +25,7 @@ import {
 import AuditDetail from '#/views/result/AuditDetail.vue';
 
 type Mode = 'case' | 'replay';
+type ReviewAction = 'system_feedback' | 'violation_appeal';
 const router = useRouter();
 interface RuleItem { id: number; drug_name?: string; drugName?: string; description?: string; type: string; rule_code?: string }
 interface DemoCase { hospitalization_id: string; patient_name?: string }
@@ -63,14 +64,25 @@ const medicalRecord = ref<any | null>(null);
 const reviewRequestOpen = ref(false);
 const reviewRow = ref<any | null>(null);
 const reviewNote = ref('');
+const reviewAction = ref<ReviewAction>('violation_appeal');
 const submittingReview = ref(false);
 
 const supportedTypes = new Set(['超限定用药', '超标准收费', '超频次收费', '重复收费']);
-const selectedRules = computed(() => rules.value.filter((item) => selectedRuleIds.value.includes(item.id)));
+function isCompiledRule(rule: RuleItem) {
+  return Boolean(String(rule.rule_code ?? '').trim());
+}
+const selectedRules = computed(() => rules.value.filter(
+  (item) => selectedRuleIds.value.includes(item.id) && isCompiledRule(item),
+));
 const filteredRules = computed(() => {
   const query = ruleSearch.value.trim().toLowerCase();
   return query ? rules.value.filter((rule) => [rule.drug_name, rule.drugName, rule.description, rule.type].join(' ').toLowerCase().includes(query)) : rules.value;
 });
+const selectableFilteredRules = computed(() => filteredRules.value.filter(isCompiledRule));
+const allVisibleRulesSelected = computed(() => (
+  selectableFilteredRules.value.length > 0
+  && selectableFilteredRules.value.every((rule) => selectedRuleIds.value.includes(rule.id))
+));
 // Audited cases must be derived from the task payload, NOT from the result rows:
 // a case that produced zero violations still has no row in `resultRows`, which
 // previously made the header report "0 cases" even though cases were executed.
@@ -156,7 +168,7 @@ function toggleAllCases() {
     ? [] : cases.value.map((item) => item.hospitalization_id);
 }
 function toggleVisibleRules() {
-  const visibleIds = filteredRules.value.map((rule) => rule.id);
+  const visibleIds = selectableFilteredRules.value.map((rule) => rule.id);
   const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedRuleIds.value.includes(id));
   selectedRuleIds.value = allSelected
     ? selectedRuleIds.value.filter((id) => !visibleIds.includes(id))
@@ -193,14 +205,17 @@ async function loadSetup() {
     const [demoCases, allRules] = await Promise.all([getDemoCaseListApi(), getRuleListApi({ paginate: 'false' })]);
     cases.value = (demoCases || []).map((item: DemoCase) => ({ ...item, hospitalization_id: normalizeId(item.hospitalization_id) }));
     rules.value = Array.isArray(allRules) ? allRules.filter((rule) => supportedTypes.has(rule.type)) : [];
+    const compiledRuleIds = new Set(rules.value.filter(isCompiledRule).map((rule) => rule.id));
+    selectedRuleIds.value = selectedRuleIds.value.filter((id) => compiledRuleIds.has(id));
     if (!selectedCases.value.length && cases.value.length) {
       const defaultCase = cases.value.find((item) => item.hospitalization_id === 'ZY00002314') || cases.value[0];
       if (defaultCase) selectedCases.value = [defaultCase.hospitalization_id];
     }
-    if (!selectedRuleIds.value.length && rules.value.length) {
+    if (!selectedRuleIds.value.length && compiledRuleIds.size) {
       const defaultRule = rules.value.find(
-        (rule) => labelRule(rule).trim().toLowerCase() === 'entecavir oral solution',
-      ) || rules.value[0];
+        (rule) => isCompiledRule(rule)
+          && labelRule(rule).trim().toLowerCase() === 'entecavir oral solution',
+      ) || rules.value.find(isCompiledRule);
       if (defaultRule) selectedRuleIds.value = [defaultRule.id];
     }
   } catch {
@@ -241,6 +256,13 @@ async function refreshActiveTask() {
 function startPolling() { stopPolling(); void refreshActiveTask(); poller = window.setInterval(() => void refreshActiveTask(), 2500); }
 
 async function runCaseAudit() {
+  const unavailableRuleIds = selectedRuleIds.value.filter(
+    (id) => !rules.value.some((rule) => rule.id === id && isCompiledRule(rule)),
+  );
+  if (unavailableRuleIds.length) {
+    selectedRuleIds.value = selectedRuleIds.value.filter((id) => !unavailableRuleIds.includes(id));
+    return ElMessage.warning('Uncompiled rules cannot be used. Compile them before starting an audit.');
+  }
   if (!selectedCases.value.length || !selectedRules.value.length) return ElMessage.warning('Select at least one case and one rule.');
   running.value = true;
   activeRunMode.value = 'case';
@@ -264,14 +286,14 @@ async function runCaseAudit() {
     startPolling();
   } catch (error: any) {
     running.value = false;
-    ElMessage.error(error?.response?.data?.error || 'Unable to start the audit.');
+    ElMessage.error(error?.response?.data?.rule_ids?.[0] || error?.response?.data?.error || 'Unable to start the audit.');
   }
 }
 
-async function downloadReplayExample(example: '1' | '2') {
-  const blob = await downloadFeiJianExampleApi(example);
+async function downloadReplayExample() {
+  const blob = await downloadFeiJianExampleApi('1');
   const url = URL.createObjectURL(blob); const link = document.createElement('a');
-  link.href = url; link.download = `Historical Audit Results ${example}.xlsx`;
+  link.href = url; link.download = 'Historical Audit Results 1.xlsx';
   link.click(); URL.revokeObjectURL(url);
 }
 
@@ -372,23 +394,43 @@ async function openMedicalRecord(row: any) {
   }
 }
 
-function openReviewRequest() {
+const reviewActionCopy = computed(() => reviewAction.value === 'violation_appeal' ? {
+  title: 'Submit Violation Appeal',
+  description: 'RuleFlow is correct and the historical violation should be reconsidered.',
+  noteLabel: 'Appeal reason',
+  placeholder: 'Explain why the medical record supports the RuleFlow decision.',
+  submitLabel: 'Submit Appeal',
+} : {
+  title: 'Submit System Feedback',
+  description: 'The historical finding is correct and the RuleFlow decision needs review.',
+  noteLabel: 'Feedback',
+  placeholder: 'Describe the evidence the system missed or interpreted incorrectly.',
+  submitLabel: 'Submit Feedback',
+});
+
+function openReviewRequest(action: ReviewAction) {
+  reviewAction.value = action;
   reviewNote.value = '';
+  medicalRecordOpen.value = false;
   reviewRequestOpen.value = true;
 }
 
 async function submitReviewRequest() {
   if (!replayBatch.value || !reviewRow.value?.feijianRecordId) return;
+  if (!reviewNote.value.trim()) return ElMessage.warning(`${reviewActionCopy.value.noteLabel} is required.`);
   submittingReview.value = true;
   try {
     await baseRequestClient.post(`/feijian/import-batches/${replayBatch.value.id}/review-requests/`, {
       raw_record_id: reviewRow.value.feijianRecordId,
       audit_task_id: activeTask.value?.id,
       comparison_status: reviewRow.value.comparisonStatus || reviewRow.value.matchStatus,
+      request_type: reviewAction.value,
       note: reviewNote.value.trim(),
     });
     reviewRequestOpen.value = false;
-    ElMessage.success('Manual review request submitted. Status: Under Review.');
+    ElMessage.success(reviewAction.value === 'violation_appeal'
+      ? 'Violation appeal submitted. Status: Under Review.'
+      : 'System feedback submitted. Status: Under Review.');
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.error || 'Unable to submit the manual review request.');
   } finally {
@@ -472,15 +514,18 @@ onUnmounted(stopPolling);
             </div>
             <div class="section-heading__actions">
               <el-button link type="primary" @click="router.push({ name: 'PolicyUploadEntry' })">Add Rule</el-button>
-              <el-button link type="primary" @click="toggleVisibleRules">{{ filteredRules.length && filteredRules.every((rule) => selectedRuleIds.includes(rule.id)) ? 'Clear visible' : 'Select all' }}</el-button>
+              <el-button link type="primary" :disabled="selectableFilteredRules.length === 0" @click="toggleVisibleRules">{{ allVisibleRulesSelected ? 'Clear visible' : 'Select all' }}</el-button>
             </div>
           </div>
           <p class="section-heading__desc">Compiled rules available for this audit run.</p>
           <el-input v-model="ruleSearch" placeholder="Search rules" clearable class="rule-search"><template #prefix><Search :size="16" aria-hidden="true" /></template></el-input>
           <el-checkbox-group v-model="selectedRuleIds" class="choice-list rule-list">
-            <el-checkbox v-for="rule in filteredRules" :key="rule.id" :label="rule.id" class="choice-item choice-item--rule" :class="{ 'is-selected': selectedRuleIds.includes(rule.id) }">
+            <el-checkbox v-for="rule in filteredRules" :key="rule.id" :label="rule.id" :disabled="!isCompiledRule(rule)" class="choice-item choice-item--rule" :class="{ 'is-selected': selectedRuleIds.includes(rule.id), 'is-uncompiled': !isCompiledRule(rule) }">
               <strong>{{ labelRule(rule) }}</strong>
-              <span class="rule-type" :class="`rule-type--${ruleTypeTone(rule)}`">{{ labelRuleType(rule) }}</span>
+              <span class="rule-card__meta">
+                <span class="rule-type" :class="`rule-type--${ruleTypeTone(rule)}`">{{ labelRuleType(rule) }}</span>
+                <span v-if="!isCompiledRule(rule)" class="rule-compile-status">Not compiled</span>
+              </span>
             </el-checkbox>
           </el-checkbox-group>
           <el-empty v-if="!loadingSetup && filteredRules.length === 0" description="No rules match the current search" :image-size="72" />
@@ -502,7 +547,7 @@ onUnmounted(stopPolling);
           <h2>Historical Inspection Replay</h2>
         </div>
         <div class="replay-heading__actions">
-          <el-dropdown trigger="click" @command="downloadReplayExample"><el-button class="download-example"><Download :size="16" aria-hidden="true" />Download Example<ArrowDown :size="14" aria-hidden="true" /></el-button><template #dropdown><el-dropdown-menu><el-dropdown-item command="1">Historical Audit Results 1.xlsx</el-dropdown-item><el-dropdown-item command="2">Historical Audit Results 2.xlsx</el-dropdown-item></el-dropdown-menu></template></el-dropdown>
+          <el-button class="download-example" @click="downloadReplayExample"><Download :size="16" aria-hidden="true" />Historical Audit Results 1.xlsx</el-button>
         </div>
       </div>
       <p class="replay-heading__desc">Replay audits from historical inspection findings and compare the results with RuleFlow.</p>
@@ -564,8 +609,8 @@ onUnmounted(stopPolling);
       <div v-else-if="activeTask.status === 'completed'" class="no-violations"><CircleCheckBig :size="22" aria-hidden="true" /><div><strong>No violations detected</strong><p v-if="nonExecutableRuleCount > 0">{{ nonExecutableRuleCount }} of the {{ executedRuleCount }} selected rule{{ executedRuleCount === 1 ? '' : 's' }} ha{{ nonExecutableRuleCount === 1 ? 's' : 've' }} no executable code and {{ nonExecutableRuleCount === 1 ? 'was' : 'were' }} skipped, so this run did not evaluate every rule.</p><p v-else>The audit completed without detecting any violations.</p></div></div>
     </section>
 
-    <el-dialog v-model="medicalRecordOpen" title="Original Medical Record" width="76%"><p class="record-context">No corresponding violation was detected. This is the source medical record used for the replay.</p><div v-loading="medicalRecordLoading" class="medical-record"><pre v-if="medicalRecord">{{ JSON.stringify(medicalRecord, null, 2) }}</pre><el-empty v-else-if="!medicalRecordLoading" description="Medical record unavailable" /></div><template #footer><el-button @click="medicalRecordOpen = false">Close</el-button><el-button type="primary" :disabled="!reviewRow" @click="openReviewRequest">Request manual review</el-button></template></el-dialog>
-    <el-dialog v-model="reviewRequestOpen" title="Request Manual Review" width="520px"><p class="record-context">This request does not change the historical finding or RuleFlow decision.</p><el-form label-position="top"><el-form-item label="Review target"><el-input :model-value="`${reviewRow?.hospitalizationNo || ''} · ${reviewRow?.feijianIssue || ''}`" readonly /></el-form-item><el-form-item label="Reviewer note"><el-input v-model="reviewNote" type="textarea" :rows="5" placeholder="Describe the mapping, evidence, or decision that should be reviewed." /></el-form-item></el-form><template #footer><el-button @click="reviewRequestOpen = false">Cancel</el-button><el-button type="primary" :loading="submittingReview" @click="submitReviewRequest">Submit review request</el-button></template></el-dialog>
+    <el-dialog v-model="medicalRecordOpen" title="Original Medical Record" width="76%"><p class="record-context">Review the source medical record, then decide whether RuleFlow or the historical finding is correct.</p><div v-loading="medicalRecordLoading" class="medical-record"><pre v-if="medicalRecord">{{ JSON.stringify(medicalRecord, null, 2) }}</pre><el-empty v-else-if="!medicalRecordLoading" description="Medical record unavailable" /></div><template #footer><el-button @click="medicalRecordOpen = false">Close</el-button><el-button type="warning" plain :disabled="medicalRecordLoading || !medicalRecord || !reviewRow" @click="openReviewRequest('system_feedback')">System Incorrect · Submit Feedback</el-button><el-button type="primary" :disabled="medicalRecordLoading || !medicalRecord || !reviewRow" @click="openReviewRequest('violation_appeal')">System Correct · Violation Appeal</el-button></template></el-dialog>
+    <el-dialog v-model="reviewRequestOpen" :title="reviewActionCopy.title" width="520px"><p class="record-context">{{ reviewActionCopy.description }}</p><el-form label-position="top"><el-form-item label="Review target"><el-input :model-value="`${reviewRow?.hospitalizationNo || ''} · ${reviewRow?.feijianIssue || ''}`" readonly /></el-form-item><el-form-item :label="reviewActionCopy.noteLabel" required><el-input v-model="reviewNote" type="textarea" :rows="5" maxlength="1000" show-word-limit :placeholder="reviewActionCopy.placeholder" /></el-form-item></el-form><template #footer><el-button @click="reviewRequestOpen = false">Cancel</el-button><el-button type="primary" :loading="submittingReview" :disabled="!reviewNote.trim()" @click="submitReviewRequest">{{ reviewActionCopy.submitLabel }}</el-button></template></el-dialog>
   </div>
 </template>
 
@@ -971,6 +1016,13 @@ onUnmounted(stopPolling);
   min-height: 64px;
   padding: 11px 13px;
 }
+.rule-list :deep(.choice-item.is-uncompiled),
+.rule-list :deep(.choice-item.is-uncompiled:hover) {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  box-shadow: none;
+  cursor: not-allowed;
+}
 /* Centre the 14px checkbox box against the 20px first text line. */
 .rule-list :deep(.el-checkbox__input) {
   flex: none;
@@ -989,6 +1041,9 @@ onUnmounted(stopPolling);
   line-height: 20px;
   overflow-wrap: anywhere;
 }
+.rule-list :deep(.choice-item.is-uncompiled .el-checkbox__label strong) {
+  color: #64748b;
+}
 /* The plain sub-line rule must not reach the type chip - the chip sets
    its own colour, so it is scoped out of the generic `span` selector. */
 .rule-list :deep(.el-checkbox__label > span:not(.rule-type)) {
@@ -1004,6 +1059,25 @@ onUnmounted(stopPolling);
    it gets one neutral tone rather than a severity palette. */
 .rule-type {
   align-self: flex-start;
+}
+.rule-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.rule-compile-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 1px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
 }
 .rule-list :deep(.choice-item.is-selected .el-checkbox__label strong) {
   color: #1e40af;

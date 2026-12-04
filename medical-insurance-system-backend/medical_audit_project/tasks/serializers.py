@@ -22,7 +22,7 @@ def get_demo_rule_ids(selected_schemas):
     qs = Rule.objects.filter(rule_id__in=DEMO_RULE_IDS)
     if selected_schemas:
         qs = qs.filter(type__in=selected_schemas)
-    return list(qs.values_list('id', flat=True))
+    return [rule.id for rule in qs.only('id', 'rule_code') if str(rule.rule_code or '').strip()]
 
 
 def infer_schemas_from_rule_ids(rule_ids):
@@ -71,6 +71,27 @@ class TaskSerializer(serializers.ModelSerializer):
         if 'selected_schemas' in data and 'selectedSchemas' not in data:
             data['selectedSchemas'] = data.pop('selected_schemas')
         return super().to_internal_value(data)
+
+    def validate_rule_ids(self, value):
+        """Only persisted rules with executable Python may enter an audit task."""
+        rule_ids = list(dict.fromkeys(value))
+        rules_by_id = Rule.objects.in_bulk(rule_ids)
+        missing_ids = [rule_id for rule_id in rule_ids if rule_id not in rules_by_id]
+        if missing_ids:
+            missing = ', '.join(str(rule_id) for rule_id in missing_ids)
+            raise serializers.ValidationError(f'Unknown rule IDs: {missing}.')
+
+        uncompiled = [
+            rule.rule_id or str(rule.id)
+            for rule in rules_by_id.values()
+            if not str(rule.rule_code or '').strip()
+        ]
+        if uncompiled:
+            labels = ', '.join(uncompiled)
+            raise serializers.ValidationError(
+                f'Only compiled rules can be selected. Compile these rules first: {labels}.',
+            )
+        return rule_ids
 
     def create(self, validated_data):
         # 1. 从验证数据中安全地 pop 出 'rule_ids'

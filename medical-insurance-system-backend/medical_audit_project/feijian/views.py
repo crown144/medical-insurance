@@ -39,6 +39,12 @@ DEMO_RULE_IDS = [
     'R-20260709124003677192',
 ]
 
+REVIEW_REQUEST_LABELS = {
+    'manual_review': 'Manual Review',
+    'violation_appeal': 'Violation Appeal',
+    'system_feedback': 'System Feedback',
+}
+
 
 def get_demo_rule_ids(selected_schemas):
     qs = Rule.objects.filter(rule_id__in=DEMO_RULE_IDS)
@@ -77,8 +83,15 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
         batch = self.get_object()
         raw_record_id = request.data.get('raw_record_id')
         note = str(request.data.get('note') or '').strip()
+        request_type = str(request.data.get('request_type') or 'manual_review').strip()
         if not raw_record_id:
             return Response({'error': 'raw_record_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if request_type not in REVIEW_REQUEST_LABELS:
+            return Response({'error': 'Unknown review request type.'}, status=status.HTTP_400_BAD_REQUEST)
+        if request_type != 'manual_review' and not note:
+            return Response({'error': 'A reason or feedback note is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(note) > 2000:
+            return Response({'error': 'The note must not exceed 2,000 characters.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             raw_record = batch.records.get(id=raw_record_id)
         except FeiJianRawRecord.DoesNotExist:
@@ -89,10 +102,11 @@ class FeiJianImportBatchViewSet(viewsets.ReadOnlyModelViewSet):
             hospitalization_no=raw_record.hospitalization_no,
             audit_task_id=str(request.data.get('audit_task_id') or ''),
             comparison_status=str(request.data.get('comparison_status') or ''),
-            note=note,
+            note=f'[{REVIEW_REQUEST_LABELS[request_type]}] {note}'.rstrip(),
         )
         return Response({
             'id': review.id,
+            'requestType': request_type,
             'status': review.status,
             'statusLabel': review.get_status_display(),
             'createdAt': review.created_at,
@@ -382,8 +396,8 @@ class ExampleFileDownloadView(APIView):
         examples = {
             '1': (
                 'Historical Audit Results 1.xlsx',
-                Path(settings.MEDIA_ROOT) / 'feijian_imports' / '2026' / '11'
-                / 'Historical_Audit_Results_1.xlsx',
+                Path(settings.BASE_DIR).parent.parent
+                / 'Historical Audit Results 1.xlsx',
             ),
             '2': (
                 'Historical Audit Results 2.xlsx',
