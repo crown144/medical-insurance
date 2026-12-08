@@ -213,7 +213,7 @@ import os as _os
 # RULE_IMPORT_LLM_MODEL_EXTRACT = _os.environ.get(
 #     'RULE_IMPORT_LLM_MODEL_EXTRACT', 'qwen',
 # )
-RULE_IMPORT_LLM_API_KEY = _os.environ.get('RULE_IMPORT_LLM_API_KEY', 'sk-8031ae1fa85440b2b74b15772a1cf3b1')
+RULE_IMPORT_LLM_API_KEY = _os.environ.get('RULE_IMPORT_LLM_API_KEY', '')
 RULE_IMPORT_LLM_BASE_URL = _os.environ.get(
     'RULE_IMPORT_LLM_BASE_URL', 'https://api.deepseek.com',
 )
@@ -256,7 +256,7 @@ RULE_IMPORT_TASK_TIME_LIMIT = int(
 # ============================================================
 RULE_COMPILE_LLM_API_KEY = _os.environ.get(
     'RULE_COMPILE_LLM_API_KEY',
-    _os.environ.get('AGENTA_API_KEY', _os.environ.get('DASHSCOPE_API_KEY', 'sk-8031ae1fa85440b2b74b15772a1cf3b1')),
+    _os.environ.get('AGENTA_API_KEY', _os.environ.get('DASHSCOPE_API_KEY', '')),
 )
 RULE_COMPILE_LLM_BASE_URL = _os.environ.get(
     'RULE_COMPILE_LLM_BASE_URL',
