@@ -37,13 +37,13 @@ header .flex.h-full.min-w-0.flex-shrink-0.items-center {
 
 /* Brand area */
 aside.bg-sidebar {
-  border-color: var(--rf-border-2) !important;
-  background: var(--rf-surface) !important;
-  box-shadow: 3px 0 18px rgb(15 23 42 / 2.5%);
+  border-color: #c9d8eb !important;
+  background: #e8f0fb !important;
+  box-shadow: 3px 0 18px rgb(54 79 116 / 10%);
 }
 
 aside.bg-sidebar > div:first-of-type {
-  border-bottom: 1px solid var(--rf-border);
+  border-bottom: 1px solid #cfdced;
 }
 
 aside.bg-sidebar a {
@@ -64,6 +64,8 @@ aside.bg-sidebar a img {
 }
 
 aside.bg-sidebar > div:first-of-type a {
+  justify-content: center;
+  width: 100%;
   overflow: visible;
 }
 
@@ -71,24 +73,27 @@ aside.bg-sidebar > div:first-of-type a {
   display: flex;
   width: 100%;
   min-width: 0;
-  padding-top: 16px;
+  align-items: center;
+  padding-top: 4px;
   flex-direction: column;
   justify-content: center;
   line-height: 1.15;
+  text-align: center;
 }
 
 .ruleflow-brand::after {
-  width: 100%;
+  width: calc(100% + 32px);
   height: 1px;
   margin-top: 6px;
-  background: var(--rf-border-default);
+  margin-inline: -16px;
+  background: #cfdced;
   content: '';
 }
 
 .ruleflow-brand__name {
   overflow: hidden;
-  color: var(--rf-text);
-  font-size: 26px;
+  color: #29476f;
+  font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.02em;
   text-overflow: ellipsis;
@@ -109,26 +114,33 @@ aside.bg-sidebar > div:first-of-type a {
 
 /* Primary navigation */
 aside.bg-sidebar .vben-menu.is-vertical {
-  --menu-font-size: 14px;
-  --menu-item-height: 48px;
-  --menu-item-icon-size: 32px;
-  --menu-item-margin-x: 12px;
-  --menu-item-margin-y: 6px;
-  --menu-item-radius: 10px;
-  --menu-item-color: var(--rf-text-2);
-  --menu-item-hover-color: var(--rf-text);
-  --menu-item-hover-background-color: var(--rf-surface-subtle);
-  --menu-item-active-color: var(--rf-primary-hover);
-  --menu-item-active-background-color: var(--rf-primary-soft);
+  --menu-title-width: 200px;
+  --menu-font-size: 15px;
+  --menu-item-height: 52px;
+  --menu-item-padding-y: 0px;
+  --menu-item-icon-size: 20px;
+  --menu-item-margin-x: 16px;
+  --menu-item-margin-y: 4px;
+  --menu-item-radius: 8px;
+  --menu-item-color: #334766;
+  --menu-item-hover-color: #29476f;
+  --menu-item-hover-background-color: #edf3fc;
+  --menu-item-active-color: #2f5fd0;
+  --menu-item-active-background-color: #fff;
 
-  padding-top: 8px;
+  padding-top: 0;
   background: transparent;
+}
+
+aside.bg-sidebar > .vben-scrollbar {
+  padding-top: 0 !important;
 }
 
 aside.bg-sidebar .vben-menu-item,
 aside.bg-sidebar .vben-sub-menu-content {
   border: 1px solid transparent;
-  font-weight: 550;
+  background: transparent;
+  font-weight: 500;
   letter-spacing: -0.005em;
   transition:
     color var(--rf-duration-fast) var(--rf-ease),
@@ -137,42 +149,138 @@ aside.bg-sidebar .vben-sub-menu-content {
     box-shadow var(--rf-duration-fast) var(--rf-ease);
 }
 
+/* Keep a submenu visually connected to its parent instead of rendering
+   children as a second, unrelated list. */
+aside.bg-sidebar .vben-sub-menu > .vben-sub-menu-content {
+  margin-inline: 16px;
+  padding-left: 8px !important;
+  border-radius: 8px;
+}
+
+aside.bg-sidebar .vben-sub-menu,
+aside.bg-sidebar .vben-sub-menu > .vben-menu {
+  background: transparent !important;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-sub-menu-content.is-active {
+  border-color: transparent;
+  background: transparent;
+  color: #334766;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-sub-menu-content.is-active .vben-menu__icon {
+  border-color: transparent;
+  background: transparent;
+  color: #526f99;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-menu {
+  position: relative;
+  padding: 5px 0 7px 18px;
+  margin: 0;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-menu::before {
+  position: absolute;
+  top: 10px;
+  bottom: 12px;
+  left: 31px;
+  width: 1px;
+  background: #d5e0ef;
+  content: '';
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-menu > .vben-menu-item {
+  min-width: 0;
+  margin: 2px 12px 2px 12px;
+  padding-left: 36px !important;
+  border-color: transparent;
+  border-radius: 8px;
+  font-size: 13px !important;
+  font-weight: 500;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-menu > .vben-menu-item:hover {
+  background: #edf3fc;
+  border-color: transparent;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-menu > .vben-menu-item.is-active {
+  position: relative;
+  background: #fff;
+  border-color: transparent;
+  color: #2f5fd0;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-menu > .vben-menu-item.is-active::before {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 4px;
+  border-radius: 999px;
+  background: #2f5fd0;
+  content: '';
+}
+
+/* Submenu entries are text-only; the parent and active child cards provide
+   the visual hierarchy without adding radio-like dots. */
+aside.bg-sidebar .vben-sub-menu > .vben-menu > .vben-menu-item .vben-menu__icon {
+  display: none;
+}
+
+aside.bg-sidebar .vben-sub-menu > .vben-menu > .vben-menu-item.is-active .vben-menu__icon {
+  display: none;
+}
+
 aside.bg-sidebar .vben-menu-item:hover,
 aside.bg-sidebar .vben-sub-menu-content:hover {
-  border-color: var(--rf-border);
+  background: #edf3fc;
+  border-color: transparent;
 }
 
 aside.bg-sidebar .vben-menu-item.is-active {
-  border-color: var(--rf-border-selected);
-  background: var(--rf-primary-soft);
-  color: var(--rf-primary-hover);
-  font-weight: 650;
+  border-color: transparent;
+  background: #fff;
+  color: #2f5fd0;
+  font-weight: 600;
 }
 
 aside.bg-sidebar .vben-menu__icon {
   box-sizing: border-box;
-  margin-right: 10px;
-  padding: 7px;
-  border: 1px solid var(--rf-border);
+  width: 20px;
+  height: 20px;
+  margin-right: 12px;
+  padding: 0;
+  border: 0;
   border-radius: 8px;
-  background: var(--rf-surface-subtle);
-  color: var(--rf-text-3);
+  background: transparent;
+  color: #526f99;
   transition:
     color var(--rf-duration-fast) var(--rf-ease),
     background-color var(--rf-duration-fast) var(--rf-ease),
     border-color var(--rf-duration-fast) var(--rf-ease) !important;
 }
 
+aside.bg-sidebar .vben-menu__icon svg,
+aside.bg-sidebar .vben-sub-menu-content__icon-arrow {
+  stroke-width: 1.8px;
+}
+
 aside.bg-sidebar .vben-menu-item:hover .vben-menu__icon,
 aside.bg-sidebar .vben-sub-menu-content:hover .vben-menu__icon {
   transform: none !important;
-  color: var(--rf-primary-hover);
+  color: #3d6090;
 }
 
 aside.bg-sidebar .vben-menu-item.is-active .vben-menu__icon {
-  border-color: var(--rf-primary-border);
-  background: var(--rf-brand-primary-soft-hover);
-  color: var(--rf-primary-hover);
+  border-color: transparent;
+  background: transparent;
+  color: #2f5fd0;
 }
 
 aside.bg-sidebar .vben-menu-item:focus-visible,

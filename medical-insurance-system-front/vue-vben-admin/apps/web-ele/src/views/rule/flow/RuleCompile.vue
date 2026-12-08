@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 import type { RuleGenerateResult } from '#/api/rule';
 
 import {
   Archive, BookOpenText, CodeXml, Database, GitBranch,
-  PencilLine, Play, RotateCw, Save, Search,
-  TableProperties, Trash2, TriangleAlert, Workflow,
+  PencilLine, Play, RotateCw, Save,
+  Trash2, TriangleAlert, Workflow,
 } from '@vben/icons';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
@@ -28,6 +28,10 @@ import {
 } from '#/config/rule-type';
 
 import type { MedicalKnowledgeEntry } from './medical-knowledge';
+import {
+  resolveConstraintRelation,
+  resolveExecutionExplanations,
+} from './intermediate-explanations';
 import { resolveMedicalKnowledge } from './medical-knowledge';
 
 type RuleListItem = {
@@ -59,6 +63,11 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 
 const route = useRoute();
+const router = useRouter();
+
+const returnToTaskExecution = () => {
+  void router.push('/task/case-audit');
+};
 
 const FIELD_LABELS: Record<string, string> = {
   现病史: 'History of Present Illness',
@@ -127,12 +136,10 @@ const sessions = new Map<string, any>();
 const compileMode = ref<'single' | 'batch'>('single');
 const allRules = ref<RuleListItem[]>([]);
 const batchSelection = ref<Array<number | string>>([]);
-const batchCategory = ref('');
 const batchRows = ref<Array<{ rule: RuleListItem; status: string; validation: string; error: string; result?: RuleGenerateResult }>>([]);
 const batchBusy = ref(false);
 const batchDetail = ref(false);
 const detailValidation = ref('Not validated');
-const batchCategories = computed(() => [...new Set(allRules.value.map((item) => item.type))].filter(Boolean));
 /**
  * Rule categories are shown as chips in the rule list. The tone separates
  * the "usage" categories from the "billing" ones so a glance at the list
@@ -324,10 +331,6 @@ const discardChanges = () => {
   selectionEpoch++; rememberSession();
 };
 
-const searchForm = reactive({
-  keyword: '',
-});
-
 const hasCode = (value?: null | string) => Boolean((value || '').trim());
 
 const selectedRule = computed(() => {
@@ -402,6 +405,19 @@ const constraintBindings = computed(() => {
   }
   return rows;
 });
+
+const constraintRelation = computed(() =>
+  resolveConstraintRelation(
+    `${selectedRule.value?.drugName || ''} ${displayIrr.value?.constraintObject || ''}`,
+    compilationResult.value?.atomic_constraints || [],
+  ),
+);
+
+const executionExplanations = computed(() =>
+  resolveExecutionExplanations(
+    constraintBindings.value.filter((row) => row.id !== 'Applies when'),
+  ),
+);
 
 const evidenceSources = (row: Record<string, any>): EvidenceSource[] => {
   if (!Array.isArray(row.evidence_sources)) return [];
@@ -498,23 +514,6 @@ const normalizeList = (rawList: any[]) => {
   })) as RuleListItem[];
 };
 
-const matchesKeyword = (item: RuleListItem, keyword: string) => {
-  if (!keyword) return true;
-  const text = [
-    item.ruleId,
-    item.drugName,
-    item.drugNameEnglish,
-    getRuleNameEnglish(item.drugName),
-    item.type,
-    getRuleTypeLabel(item.type),
-    item.description,
-    item.descriptionEnglish,
-    getRuleDescriptionEnglish(item.description),
-    item.ruleCode,
-  ].join(' ');
-  return text.toLowerCase().includes(keyword.toLowerCase());
-};
-
 const ruleNameDisplay = (item: RuleListItem) =>
   getRuleNameEnglish(item.drugName) ||
   getRuleNameEnglish(item.drugNameEnglish) ||
@@ -551,10 +550,7 @@ const fetchData = async () => {
     });
     const rawList = res?.results || (Array.isArray(res) ? res : []);
     allRules.value = normalizeList(rawList);
-    const keyword = searchForm.keyword.trim();
-    const demoList = allRules.value.filter((item) =>
-      matchesKeyword(item, keyword) && (compileMode.value !== 'batch' || !batchCategory.value || item.type === batchCategory.value),
-    );
+    const demoList = allRules.value;
     total.value = demoList.length;
     const start = (currentPage.value - 1) * pageSize.value;
     list.value = demoList.slice(start, start + pageSize.value);
@@ -578,17 +574,6 @@ const fetchData = async () => {
   } finally {
     loading.value = false;
   }
-};
-
-const handleSearch = () => {
-  currentPage.value = 1;
-  fetchData();
-};
-
-const handleReset = () => {
-  searchForm.keyword = '';
-  currentPage.value = 1;
-  fetchData();
 };
 
 const handleSelectRule = (rule: RuleListItem) => {
@@ -769,7 +754,33 @@ const handleDelete = async () => {
   }
 };
 
-onMounted(fetchData);
+const requestedBatchRuleIds = () => {
+  const raw = route.query.ruleIds;
+  const values = Array.isArray(raw) ? raw : [raw];
+  return values
+    .flatMap((value) => String(value || '').split(','))
+    .map((value) => value.trim())
+    .filter(Boolean);
+};
+
+const initializeCompilePage = async () => {
+  const requestedIds = requestedBatchRuleIds();
+  if (String(route.query.mode || '') === 'batch' || requestedIds.length) {
+    compileMode.value = 'batch';
+  }
+  await fetchData();
+  if (compileMode.value !== 'batch' || !requestedIds.length) return;
+
+  const requested = new Set(requestedIds);
+  batchSelection.value = allRules.value
+    .filter((rule) => requested.has(String(rule.id)) || requested.has(String(rule.ruleId)))
+    .map((rule) => rule.id);
+  if (batchSelection.value.length) startBatch();
+};
+
+onMounted(() => {
+  void initializeCompilePage();
+});
 </script>
 
 <template>
@@ -798,6 +809,7 @@ onMounted(fetchData);
         <el-radio-button value="batch">Batch Compilation</el-radio-button>
       </el-radio-group>
       <div class="compile-mode-row__actions">
+        <el-button class="return-task-button" type="primary" @click="returnToTaskExecution">Return to Task Execution</el-button>
         <el-button v-if="compileMode === 'single' && batchDetail" link type="primary" class="compile-mode-row__back" @click="backToBatch">← Back to Batch Results</el-button>
       </div>
     </div>
@@ -810,26 +822,9 @@ onMounted(fetchData);
           </div>
         </template>
 
-        <div class="search-bar">
-          <el-input
-            v-model="searchForm.keyword"
-            clearable
-            placeholder="Search rules..."
-            aria-label="Search by rule name, code, or description"
-            @clear="handleReset"
-            @keyup.enter="handleSearch"
-          ><template #prefix><Search :size="16" aria-hidden="true" /></template></el-input>
-          <el-select v-if="compileMode === 'batch'" v-model="batchCategory" clearable placeholder="All categories" @change="handleSearch">
-            <el-option v-for="category in batchCategories" :key="category" :label="getRuleTypeLabel(category) || category" :value="category" />
-          </el-select>
-          <div v-if="compileMode === 'batch'" class="batch-selection">
-            <el-button link type="primary" :disabled="!list.length" @click="selectVisibleRules">{{ list.length && list.every((item) => batchSelection.includes(item.id)) ? 'Deselect All' : 'Select All' }}</el-button>
-            <span>{{ batchSelection.length }} selected</span>
-          </div>
-          <div class="search-actions">
-            <el-button plain type="primary" @click="handleSearch">Search</el-button>
-            <el-button @click="handleReset">Reset</el-button>
-          </div>
+        <div v-if="compileMode === 'batch'" class="batch-selection">
+          <el-button link type="primary" :disabled="!list.length" @click="selectVisibleRules">{{ list.length && list.every((item) => batchSelection.includes(item.id)) ? 'Deselect All' : 'Select All' }}</el-button>
+          <span>{{ batchSelection.length }} selected</span>
         </div>
 
         <div v-loading="loading" class="rule-list">
@@ -896,13 +891,15 @@ onMounted(fetchData);
             </div>
           </section>
           <section class="pipeline-section">
-            <div class="section-title">Compilation Progress</div>
-            <div class="batch-metrics"><span><small>Total Rules</small><strong>{{ batchRows.length }}</strong></span><span><small>Compiled</small><strong>{{ batchCompiled }}</strong></span><span><small>Failed</small><strong>{{ batchFailed }}</strong></span><span><small>Processed</small><strong>{{ batchProcessed }} / {{ batchRows.length }}</strong></span></div>
-            <el-progress :percentage="batchRows.length ? Math.round(batchProcessed * 100 / batchRows.length) : 0" />
+            <div class="compilation-progress-layout">
+              <div class="section-title">Compilation Progress</div>
+              <div class="batch-metrics"><span><small>Total Rules</small><strong>{{ batchRows.length }}</strong></span><span><small>Compiled</small><strong>{{ batchCompiled }}</strong></span><span><small>Failed</small><strong>{{ batchFailed }}</strong></span><span><small>Processed</small><strong>{{ batchProcessed }} / {{ batchRows.length }}</strong></span></div>
+              <el-progress class="compilation-progress-bar" :percentage="batchRows.length ? Math.round(batchProcessed * 100 / batchRows.length) : 0" />
+            </div>
           </section>
           <section class="pipeline-section">
             <div class="section-title">Compilation Results</div>
-            <el-table :data="batchRows" empty-text="Select rules and click Compile Selected to begin.">
+            <el-table class="batch-results-table" :data="batchRows" empty-text="Select rules and click Compile Selected to begin.">
               <el-table-column label="Rule Name" min-width="150"><template #default="scope">{{ ruleNameDisplay(scope.row.rule) }}</template></el-table-column>
               <el-table-column label="Category" min-width="150"><template #default="scope"><span class="rule-type" :class="`rule-type--${ruleTypeTone(scope.row.rule.type)}`">{{ getRuleTypeLabel(scope.row.rule.type) || scope.row.rule.type }}</span></template></el-table-column>
               <el-table-column label="Compilation Status" min-width="140"><template #default="scope"><el-tag :type="scope.row.status === 'Compiled' ? 'success' : scope.row.status === 'Failed' ? 'danger' : 'info'">{{ scope.row.status }}</el-tag><div v-if="scope.row.error" class="batch-error">{{ scope.row.error }}</div></template></el-table-column>
@@ -940,7 +937,7 @@ onMounted(fetchData);
               :loading="compiling"
               @click="handleCompile"
             >
-              <RotateCw v-if="modified && !compiling" :size="16" aria-hidden="true" /><Play v-else-if="!compiling" :size="16" aria-hidden="true" />{{ modified ? 'Recompile' : 'Compile Rule' }}
+              <RotateCw v-if="modified && !compiling" :size="16" aria-hidden="true" /><Play v-else-if="!compiling" :size="16" aria-hidden="true" />{{ modified ? 'Recompile' : 'Compile' }}
             </el-button>
             <el-button
               type="success"
@@ -950,7 +947,7 @@ onMounted(fetchData);
             >
               <Save :size="16" aria-hidden="true" />Save
             </el-button>
-            <el-button v-if="hasCode(selectedRule.ruleCode) && !batchDetail" :disabled="compiling || modified" @click="loadSaved(selectedRule, ++selectionEpoch)"><Archive :size="16" aria-hidden="true" />View Saved Compilation</el-button></div>
+            <el-button v-if="hasCode(selectedRule.ruleCode) && !batchDetail" :disabled="compiling || modified" @click="loadSaved(selectedRule, ++selectionEpoch)"><Archive :size="16" aria-hidden="true" />View Saved</el-button></div>
             <div class="toolbar__secondary">
             <el-button
               class="revision-entry-button"
@@ -989,21 +986,21 @@ onMounted(fetchData);
               </div>
               <div class="generated-program-section__actions">
                 <span class="section-hint">READABLE PYTHON</span>
-                <el-button plain class="intermediate-button" @click="intermediateVisible = true">
+                <el-button type="primary" class="intermediate-button" @click="intermediateVisible = true">
                   <Workflow :size="16" aria-hidden="true" />
-                  View Intermediate Process
+                  Rule Compilation Details
                 </el-button>
               </div>
             </div>
             <div class="code-box" :class="{ 'code-box--editing': codeEditorVisible }">
               <el-input v-if="codeEditorVisible" v-model="codeDraft" class="code-editor-input" type="textarea" spellcheck="false" />
-              <pre v-else>{{ displayedCode || 'Select a rule and click "Compile Rule" to generate Python logic.' }}</pre>
+              <pre v-else>{{ displayedCode || 'Select a rule and click "Compile" to generate Python logic.' }}</pre>
             </div>
           </section>
 
           <el-dialog
             v-model="intermediateVisible"
-            width="min(1320px, 96vw)"
+            width="min(1100px, 96vw)"
             top="4vh"
             destroy-on-close
             class="intermediate-dialog"
@@ -1012,21 +1009,29 @@ onMounted(fetchData);
               <div class="intermediate-dialog__header">
                 <span class="section-icon"><Workflow :size="18" aria-hidden="true" /></span>
                 <div>
-                  <div class="intermediate-dialog__title">Intermediate Process</div>
-                  <div class="intermediate-dialog__subtitle">
-                    Atomic constraints mapped to EMR evidence.
-                    <span v-if="hasMedicalKnowledge">
-                      Medical Knowledge enriches them with clinical concepts, synonyms, codes, medication sets, and evidence criteria.
-                    </span>
-                  </div>
+                  <div class="intermediate-dialog__title">Rule Compilation Details</div>
                 </div>
               </div>
             </template>
+            <div class="intermediate-structure" :class="{ 'intermediate-structure--paired': constraintRelation }">
+              <div class="decision-logic">
+                <div class="decision-logic__title"><GitBranch :size="16" aria-hidden="true" />Logical Tree</div>
+                <div class="expression-box" :class="{ 'expression-box--empty': !compilationResult?.logical_expression }">
+                  <code>{{ compilationResult?.logical_expression || 'Compile to view the logical expression' }}</code>
+                </div>
+              </div>
+              <section v-if="constraintRelation" class="intermediate-explanation intermediate-explanation--relation">
+                <h3>Inter-constraint Relation</h3>
+                <div class="intermediate-explanation__body">
+                  <span class="intermediate-explanation__link">{{ constraintRelation.sourceIds.join(' / ') }} → {{ constraintRelation.targetId }}</span>
+                  <p>{{ constraintRelation.description }}</p>
+                </div>
+              </section>
+            </div>
             <div v-if="constraintBindings.length" class="binding-table-scroll"><el-table
               :data="constraintBindings"
               class="binding-table combined-binding-table"
               size="small"
-              style="min-width: 980px"
             >
               <el-table-column prop="id" label="Atomic ID" width="100">
                 <template #default="scope">
@@ -1066,36 +1071,40 @@ onMounted(fetchData);
               <el-table-column label="EMR Data Source" min-width="170">
                 <template #default="scope">
                   <div class="binding-sources">
-                    <span v-for="(name, index) in sourceNames(scope.row)" :key="`${name}-${index}`" class="binding-cell">
-                      <Database class="binding-cell__icon binding-cell__icon--source" :size="16" aria-hidden="true" />
-                      <span>{{ name }}</span>
-                    </span>
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column label="EMR Field" min-width="190">
-                <template #default="scope">
-                  <span class="binding-cell">
-                    <TableProperties class="binding-cell__icon binding-cell__icon--field" :size="16" aria-hidden="true" />
-                    <template v-if="evidenceSources(scope.row).length > 1">
-                      <span>Multiple Fields ({{ evidenceSources(scope.row).length }})</span>
-                      <el-button link type="primary" @click="openSourceDialog(scope.row)">View</el-button>
+                    <template v-for="(name, index) in sourceNames(scope.row)" :key="`${name}-${index}`">
+                      <el-button
+                        v-if="evidenceSources(scope.row).length"
+                        link
+                        type="primary"
+                        class="binding-source-button"
+                        :aria-label="`View EMR fields for ${name}`"
+                        @click="openSourceDialog(scope.row)"
+                      >
+                        <Database class="binding-cell__icon binding-cell__icon--source" :size="16" aria-hidden="true" />
+                        <span>{{ name }}</span>
+                      </el-button>
+                      <span v-else class="binding-cell">
+                        <Database class="binding-cell__icon binding-cell__icon--source" :size="16" aria-hidden="true" />
+                        <span>{{ name }}</span>
+                      </span>
                     </template>
-                    <span v-else>{{ scope.row.field || (evidenceSources(scope.row).length ? fieldLabel(physicalField(evidenceSources(scope.row)[0]!)) : '—') }}</span>
-                  </span>
+                  </div>
                 </template>
               </el-table-column>
             </el-table></div>
             <el-empty v-else :image-size="54" description="Compile to view the intermediate process" />
-            <div class="decision-logic">
-              <div class="decision-logic__title"><GitBranch :size="16" aria-hidden="true" />Decision Logic</div>
-              <div
-                class="expression-box"
-                :class="{ 'expression-box--empty': !compilationResult?.logical_expression }"
-              >
-                <code>{{ compilationResult?.logical_expression || 'Compile to view the logical expression' }}</code>
+            <section v-if="executionExplanations.length" class="intermediate-explanation">
+              <h3>Execution Specification</h3>
+              <div class="intermediate-explanation__items">
+                <article v-for="item in executionExplanations" :key="`${item.atomicId}-${item.title}`" class="intermediate-explanation__item">
+                  <div class="intermediate-explanation__item-title">
+                    <span class="intermediate-explanation__atom">{{ item.atomicId }}</span>
+                    <strong>{{ item.title }}</strong>
+                  </div>
+                  <p>{{ item.description }}</p>
+                </article>
               </div>
-            </div>
+            </section>
           </el-dialog>
 
           <el-dialog v-model="revisionVisible" title="Request revision" width="min(680px, 94vw)" class="revision-dialog" :close-on-click-modal="false" :close-on-press-escape="!revising" :show-close="!revising">
@@ -1301,17 +1310,6 @@ onMounted(fetchData);
   align-items: center;
   justify-content: space-between;
   font-weight: 600;
-}
-
-.search-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.search-actions {
-  display: flex;
-  gap: 8px;
 }
 
 .rule-list {
@@ -1860,24 +1858,24 @@ onMounted(fetchData);
   --rf-ink: #0f172a;
   --rf-muted: #64748b;
   --rf-line: #e2e8f0;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
-  padding: 24px clamp(16px, 2vw, 32px) 40px;
+  padding: 16px clamp(16px, 2vw, 32px) 32px;
   color: var(--rf-ink);
   background: #f5f7fb;
 }
 .page-title {
-  gap: 12px;
+  gap: 10px;
   align-items: center;
-  min-height: 64px;
-  padding: 0 0 10px;
+  min-height: 56px;
+  padding: 0 0 8px;
   border-bottom: 1px solid #e2e8f0;
 }
 .page-title__icon {
   display: grid;
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
   place-items: center;
   color: #0e7490;
   background: #ecfeff;
@@ -1885,7 +1883,7 @@ onMounted(fetchData);
   border-radius: 8px;
 }
 .page-title__copy { min-width: 0; }
-.title-main { margin: 0; color: #0f172a; font-size: 26px; font-weight: 650; line-height: 1.15; letter-spacing: -0.015em; }
+.title-main { margin: 0; color: #0f172a; font-size: 24px; font-weight: 650; line-height: 1.15; letter-spacing: -0.015em; }
 .title-sub { margin: 2px 0 0; color: #475569; font-size: 13px; line-height: 18px; }
 /* ---------- Mode switch ----------
    The segmented control used to shrink-wrap its content, so its right edge
@@ -1929,9 +1927,9 @@ onMounted(fetchData);
   box-shadow: 0 1px 3px rgb(15 23 42 / 9%) !important;
   font-weight: 600;
 }
-.compile-layout { grid-template-columns: minmax(272px, 288px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.compile-layout { grid-template-columns: minmax(300px, 320px) minmax(0, 1fr); gap: 24px; align-items: start; }
 .left-panel, .right-panel { min-width: 0; border: 0; background: transparent; box-shadow: none !important; }
-.left-panel { border: 1px solid var(--rf-line); background: white; border-radius: 10px; }
+.left-panel { min-height: 760px; border: 1px solid var(--rf-line); background: white; border-radius: 10px; }
 .left-panel :deep(.el-card__header) { padding: 16px; border-bottom-color: var(--rf-line); }
 .left-panel :deep(.el-card__body) { gap: 12px; padding: 16px; }
 .right-panel :deep(.el-card__header) { padding: 0 0 14px; border: 0; background: transparent; }
@@ -1957,11 +1955,9 @@ onMounted(fetchData);
 .panel-header__label, .section-title { display: inline-flex; gap: 9px; align-items: center; }
 .panel-header__label { color: #0f172a; font-size: 16px; font-weight: 600; }
 .panel-header .el-button svg, .toolbar .el-button svg { flex: none; margin-right: 7px; }
-.search-bar { gap: 10px; }
-.search-bar :deep(.el-input__wrapper), .search-bar :deep(.el-select__wrapper) { min-height: 40px; border-radius: 8px; }
-.search-actions .el-button { flex: 1; min-width: 0; height: 36px; margin-left: 0; }
-.rule-list { gap: 0; max-height: min(60vh, 650px); }
-.rule-item { position: relative; min-height: 84px; padding: 16px 14px; background: white; border: 0; border-bottom: 1px solid #eef2f6; border-radius: 0; box-shadow: none; transition: background 120ms ease, color 120ms ease; }
+.return-task-button { min-height: 34px; padding: 0 12px; border-radius: 8px; }
+.rule-list { gap: 0; max-height: none; }
+.rule-item { position: relative; min-height: 85px; padding: 16px 14px; background: white; border: 0; border-bottom: 1px solid #eef2f6; border-radius: 0; box-shadow: none; transition: background 120ms ease, color 120ms ease; }
 .rule-item:hover { background: #f8fafc; border-color: #eef2f6; box-shadow: none; }
 .rule-item.active, .rule-item.active:hover { background: #eff6ff; border-color: #eef2f6; box-shadow: inset 3px 0 #2563eb; }
 .rule-item__top { gap: 8px; line-height: 1.5; }
@@ -1969,34 +1965,12 @@ onMounted(fetchData);
 .rule-item.active .rule-name { color: #1e40af; }
 .rule-number { color: #64748b; font-size: 12px; line-height: 21px; }
 .rule-item__meta { margin: 5px 0 0 25px; color: #64748b; font-size: 12px; line-height: 18px; overflow: visible; text-overflow: clip; white-space: normal; }
-/* Rule Discovery uses colour to make its rule taxonomy scannable. Keep the
-   category text as the primary cue, and mirror that palette here with darker
-   foregrounds so the compact labels remain readable. */
-.rule-type--restricted {
-  border-color: #bfdbfe;
-  background: #eff6ff;
-  color: #1d4ed8;
-}
-.rule-type--frequency,
-.rule-type--consumable {
-  border-color: #fed7aa;
-  background: #fff7ed;
-  color: #9a3412;
-}
-.rule-type--charge {
-  border-color: #fecaca;
-  background: #fef2f2;
-  color: #b91c1c;
-}
-.rule-type--duplicate {
-  border-color: #ddd6fe;
-  background: #f5f3ff;
-  color: #6d28d9;
-}
-.rule-type--overuse {
-  border-color: #bbf7d0;
-  background: #f0fdf4;
-  color: #166534;
+/* Keep every category label neutral so the selected rule remains the primary
+   visual cue instead of competing with several category colors. */
+.rule-type {
+  color: #334155 !important;
+  background: #f1f5f9 !important;
+  border-color: #d8dee9 !important;
 }
 
 /* ---------- Pagination ----------
@@ -2098,36 +2072,51 @@ onMounted(fetchData);
 .section-title--binding .section-icon { display: grid; flex: 0 0 32px; width: 32px; height: 32px; place-items: center; color: #4338ca; background: #eef2ff; border-radius: 8px; }
 .binding-table-scroll { max-width: 100%; overflow-x: auto; }
 .binding-table { border-color: #e2e8f0; border-radius: 8px; }
-.binding-table :deep(th.el-table__cell) { height: 40px; color: #475569; background: #f8fafc; font-size: 12px; }
-.binding-table :deep(td.el-table__cell) { padding: 12px 0; color: #334155; font-size: 14px; line-height: 22px; }
+.binding-table :deep(th.el-table__cell) { height: 36px; color: #475569; background: #f8fafc; font-size: 12px; }
+.binding-table :deep(td.el-table__cell) { padding: 8px 0; color: #334155; font-size: 14px; line-height: 21px; }
 .binding-table :deep(.cell) { overflow-wrap: anywhere; }
 .binding-table :deep(td.el-table__cell .cell) { white-space: normal; }
 .binding-table :deep(.el-table__row:hover > td.el-table__cell) { background: #f8fafc; }
 .binding-table :deep(.el-tag) { color: #4338ca; background: #eef2ff; border: 0; border-radius: 6px; font-family: Consolas, monospace; }
 .binding-cell { color: #334155; overflow-wrap: anywhere; }
 .binding-cell__icon--source { color: #0e7490; }
-.binding-cell__icon--field { color: #64748b; }
-.decision-logic { display: block; margin-top: 2px; padding: 16px; background: #f5f3ff; border: 1px solid #e4dffb; border-radius: 8px; }
+.binding-source-button { display: inline-flex; height: auto; min-height: 28px; max-width: 100%; align-items: center; gap: 7px; margin: 0; padding: 2px 0; color: #2554ad; font-size: 14px; line-height: 21px; text-align: left; white-space: normal; }
+.binding-source-button span { overflow-wrap: anywhere; }
+.binding-source-button:hover { color: #1d4ed8; text-decoration: underline; }
+.binding-source-button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.decision-logic { display: block; margin-top: 2px; padding: 12px 14px; background: #f5f3ff; border: 1px solid #e4dffb; border-radius: 8px; }
 .decision-logic__title { display: inline-flex; gap: 8px; align-items: center; color: #4338ca; font-size: 13px; }
-.decision-logic .expression-box { min-height: 0; width: 100%; margin-top: 8px; padding: 0; color: #3730a3; background: transparent; border: 0; }
+.decision-logic .expression-box { min-height: 0; width: 100%; margin-top: 5px; padding: 0; color: #3730a3; background: transparent; border: 0; }
 .decision-logic .expression-box code { color: #3730a3; font-size: 14px; line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .generated-program-section { overflow: hidden; padding: 0; }
 .generated-program-section .section-heading { justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
 .generated-program-section .preview-note { padding: 0 20px; color: #475569; font-size: 12px; line-height: 18px; }
 .generated-program-section__actions { display: flex; gap: 12px; align-items: center; }
-.intermediate-button { min-height: 34px; color: #334155; background: #fff; border-color: #cbd5e1; border-radius: 7px; }
-.intermediate-button:hover { color: #1d4ed8; background: #eff6ff; border-color: #93c5fd; }
+.intermediate-button { min-height: 34px; color: #fff; background: #2563eb; border-color: #2563eb; border-radius: 7px; }
+.intermediate-button:hover { color: #fff; background: #1d4ed8; border-color: #1d4ed8; }
 .intermediate-button svg { margin-right: 7px; }
-.code-box { flex: none; min-height: 248px; max-height: 424px; margin: 0; color: #1e293b; background: linear-gradient(180deg, #fff 0%, #f8fafc 100%); border: 0; border-radius: 0 0 11px 11px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 75%); }
+.code-box { flex: none; min-height: 248px; max-height: 390px; margin: 0; color: #1e293b; background: linear-gradient(180deg, #fff 0%, #f8fafc 100%); border: 0; border-radius: 0 0 11px 11px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 75%); }
 .code-box pre { padding: 22px 24px; color: #1e293b; font-size: 13px; line-height: 22px; white-space: pre; word-break: normal; tab-size: 4; }
 .intermediate-dialog__header { display: flex; gap: 12px; align-items: center; }
 .intermediate-dialog__header .section-icon { display: grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; color: #4338ca; background: #eef2ff; border-radius: 9px; }
 .intermediate-dialog__title { color: #0f172a; font-size: 17px; font-weight: 650; line-height: 24px; }
-.intermediate-dialog__subtitle { margin-top: 2px; color: #64748b; font-size: 12px; line-height: 18px; }
-.intermediate-dialog :deep(.el-dialog) { max-width: 1320px; border-radius: 12px; }
-.intermediate-dialog :deep(.el-dialog__header) { padding: 18px 20px 14px; border-bottom: 1px solid #e2e8f0; }
-.intermediate-dialog :deep(.el-dialog__body) { max-height: calc(92vh - 90px); padding: 18px 20px 20px; overflow-y: auto; }
-.intermediate-dialog .decision-logic { margin-top: 16px; }
+.intermediate-dialog :deep(.el-dialog) { max-width: 1100px; border-radius: 12px; }
+.intermediate-dialog :deep(.el-dialog__header) { padding: 14px 18px 10px; border-bottom: 1px solid #e2e8f0; }
+.intermediate-dialog :deep(.el-dialog__body) { max-height: calc(92vh - 80px); padding: 12px 18px 16px; overflow-y: auto; }
+.intermediate-structure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.intermediate-structure--paired { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.intermediate-dialog .decision-logic { margin-top: 0; }
+.intermediate-dialog .binding-table-scroll { margin-top: 12px; }
+.intermediate-explanation { margin-top: 12px; padding: 12px 14px; color: #334155; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; }
+.intermediate-explanation--relation { min-width: 0; margin-top: 0; }
+.intermediate-explanation h3 { margin: 0 0 7px; color: #0f172a; font-size: 13px; font-weight: 650; line-height: 20px; }
+.intermediate-explanation__body { display: flex; align-items: flex-start; gap: 10px; }
+.intermediate-explanation__link { flex: none; padding: 4px 8px; color: #2554ad; background: #e4edfc; border-radius: 5px; font-family: Consolas, monospace; font-size: 12px; line-height: 18px; white-space: nowrap; }
+.intermediate-explanation p { margin: 0; font-size: 13px; line-height: 21px; }
+.intermediate-explanation__items { display: grid; gap: 8px; }
+.intermediate-explanation__item + .intermediate-explanation__item { padding-top: 10px; border-top: 1px solid #e2e8f0; }
+.intermediate-explanation__item-title { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 13px; }
+.intermediate-explanation__atom { padding: 2px 6px; color: #2554ad; background: #e4edfc; border-radius: 5px; font-family: Consolas, monospace; font-size: 12px; line-height: 18px; }
 .batch-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 4px 0; }
 .batch-metrics > span { display: flex; flex-direction: column; gap: 4px; padding: 8px 16px; border-right: 1px solid #e2e8f0; }
 .batch-metrics > span:last-child { border-right: 0; }
@@ -2136,6 +2125,54 @@ onMounted(fetchData);
 .batch-metrics > span:nth-child(2) strong { color: #15803d; }
 .batch-metrics > span:nth-child(3) strong { color: #b91c1c; }
 .batch-metrics > span:nth-child(4) strong { color: #2563eb; }
+.compilation-progress-layout {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(220px, 30%);
+  gap: 20px;
+  align-items: center;
+}
+.compilation-progress-layout .section-title {
+  color: #0f172a;
+  white-space: nowrap;
+}
+.compilation-progress-layout .batch-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 0;
+  color: #0f172a;
+}
+.compilation-progress-layout .batch-metrics > span {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border-right: 0;
+}
+.compilation-progress-layout .batch-metrics small,
+.compilation-progress-layout .batch-metrics strong,
+.compilation-progress-layout .batch-metrics > span:nth-child(2) strong,
+.compilation-progress-layout .batch-metrics > span:nth-child(3) strong,
+.compilation-progress-layout .batch-metrics > span:nth-child(4) strong {
+  color: #0f172a;
+}
+.compilation-progress-layout .batch-metrics small {
+  font-size: 12px;
+  font-weight: 600;
+}
+.compilation-progress-layout .batch-metrics strong {
+  font-size: 18px;
+  line-height: 24px;
+}
+.compilation-progress-bar {
+  width: 100%;
+}
+.batch-results-table :deep(th.el-table__cell) {
+  color: #0f172a;
+  background: #f8fafc;
+  font-weight: 700;
+}
 .source-group__heading { color: #0e7490; background: #f8fafc; }
 .source-group__heading svg { flex: none; }
 .selection-prompt { display: grid; min-height: 280px; padding: 48px 24px; place-content: center; text-align: center; background: #fff; border: 1px dashed #cbd5e1; border-radius: 12px; }
@@ -2145,16 +2182,21 @@ onMounted(fetchData);
 
 @media (max-width: 1024px) {
   .compile-layout { grid-template-columns: 1fr; }
+  .left-panel { min-height: 0; }
   .compile-mode-row { grid-template-columns: 1fr; }
   .code-box { min-height: 240px; }
   .irr-summary { grid-template-columns: 1fr; }
   .irr-field--condition { grid-column: 1; }
   .toolbar__secondary { padding-left: 0; border-left: 0; }
   .batch-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .compilation-progress-layout { grid-template-columns: 1fr; gap: 12px; }
+  .compilation-progress-layout .batch-metrics { justify-content: flex-start; }
   .decision-logic { align-items: flex-start; flex-direction: column; }
   .decision-logic .expression-box { width: 100%; }
 }
 @media (max-width: 768px) {
+  .intermediate-structure--paired { grid-template-columns: minmax(0, 1fr); }
+  .intermediate-explanation__body { flex-direction: column; gap: 8px; }
   .page-title { align-items: flex-start; flex-wrap: wrap; }
   .title-main { font-size: 24px; }
   .page-title__icon { width: 36px; height: 36px; border-radius: 10px; }

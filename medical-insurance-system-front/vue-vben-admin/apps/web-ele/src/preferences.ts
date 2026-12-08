@@ -4,7 +4,7 @@ import { defineOverridesPreferences } from '@vben/preferences';
 export const overridesPreferences = defineOverridesPreferences({
   app: {
     defaultAvatar: '',
-    defaultHomePath: '/task/manage/execution',
+    defaultHomePath: '/task/case-audit',
     enableCheckUpdates: false,
     enablePreferences: false,
     layout: 'sidebar-nav',
@@ -23,7 +23,7 @@ export const overridesPreferences = defineOverridesPreferences({
   logo: {
     enable: true,
     fit: 'contain',
-    source: '/ruleflow-mark.svg',
+    source: '',
   },
   navigation: {
     accordion: false,

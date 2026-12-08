@@ -9,14 +9,33 @@ const task: RouteRecordRaw = {
   name: 'ExecuteCenter',
   component: BasicLayout,
   meta: {
-    title: 'Task Execution',
+    title: 'Rule Auditing',
     icon: 'lucide:clipboard-check',
-    order: 10,
+    order: 1,
     demoRoles: ['hospital'],
-    hideChildrenInMenu: true,
   },
-  redirect: '/task/manage/execution',
+  redirect: '/task/case-audit',
   children: [
+    {
+      path: 'case-audit',
+      name: 'ExecuteRun',
+      component: () => import('#/views/task/RuleExecutionWorkbench.vue'),
+      meta: {
+        title: 'Task Execution',
+        icon: 'lucide:clipboard-check',
+        keepAlive: true,
+      },
+    },
+    {
+      path: 'historical-replay',
+      name: 'HistoricalInspectionReplay',
+      component: () => import('#/views/task/RuleExecutionWorkbench.vue'),
+      meta: {
+        title: 'Inspection Replay',
+        icon: 'lucide:history',
+        keepAlive: true,
+      },
+    },
     // ===== 计算任务管理 =====
     {
       path: 'manage',
@@ -25,17 +44,19 @@ const task: RouteRecordRaw = {
       meta: {
         title: 'Task Management',
         icon: 'mdi:format-list-bulleted',
+        hideInMenu: true,
+        hideChildrenInMenu: true,
       },
-      redirect: '/task/manage/execution',
+      redirect: '/task/case-audit',
       children: [
         {
           path: 'execution',
-          name: 'ExecuteRun',
-          component: () => import('#/views/task/RuleExecutionWorkbench.vue'),
+          name: 'TaskExecutionLegacyNested',
+          redirect: '/task/case-audit',
           meta: {
             title: 'Task Execution',
             icon: 'lucide:clipboard-check',
-            keepAlive: false, //
+            hideInMenu: true,
           },
         },
         {
@@ -54,7 +75,7 @@ const task: RouteRecordRaw = {
     {
       path: 'execution',
       name: 'TaskExecutionLegacy',
-      redirect: '/task/manage/execution',
+      redirect: '/task/case-audit',
       meta: {
         title: 'Legacy Task List Redirect', //
         hideInMenu: true,

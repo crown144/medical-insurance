@@ -12,6 +12,7 @@ const legacyRuleCenter: RouteRecordRaw = {
     title: '',
     // icon: 'mdi:script-text-outline',
     hideInMenu: true,
+    hideInBreadcrumb: true,
     demoRoles: ['engineer'],
   },
   redirect: '/rule/import/batch-convert',
@@ -24,6 +25,7 @@ const legacyRuleCenter: RouteRecordRaw = {
         title: '',
         // icon: 'mdi:clipboard-check-outline',
         hideInMenu: true,
+        hideInBreadcrumb: true,
       },
       redirect: '/rule/import/batch-convert',
       children: [
@@ -36,6 +38,7 @@ const legacyRuleCenter: RouteRecordRaw = {
             title: 'Rule Discovery',
             icon: 'lucide:file-search',
             hideInMenu: true,
+            keepAlive: true,
           },
         },
         {
@@ -159,6 +162,7 @@ const policyUpload: RouteRecordRaw = {
     title: 'Policy Upload',
     icon: 'lucide:upload-cloud',
     order: 11,
+    hideInMenu: true,
     demoRoles: ['hospital'],
   },
   redirect: '/policy-upload/entry',
@@ -167,25 +171,6 @@ const policyUpload: RouteRecordRaw = {
     name: 'PolicyUploadEntry',
     component: () => import('#/views/rule/flow/RuleBatchConvert.vue'),
     meta: { title: 'Policy Upload', hideInMenu: true, activePath: '/policy-upload', demoRoles: ['hospital'] },
-  }],
-};
-
-const ruleFeedback: RouteRecordRaw = {
-  path: '/rule-feedback',
-  name: 'RuleFeedbackMenu',
-  component: BasicLayout,
-  meta: {
-    title: 'Rule Feedback',
-    icon: 'lucide:message-square-text',
-    order: 12,
-    demoRoles: ['engineer'],
-  },
-  redirect: '/rule-feedback/entry',
-  children: [{
-    path: 'entry',
-    name: 'RuleFeedbackEntry',
-    component: () => import('#/views/rule/RuleFeedback.vue'),
-    meta: { title: 'Rule Feedback', hideInMenu: true, activePath: '/rule-feedback', demoRoles: ['engineer'] },
   }],
 };
 
@@ -255,7 +240,6 @@ const routes: RouteRecordRaw[] = [
   ruleDiscovery,
   ruleCompilation,
   policyUpload,
-  ruleFeedback,
   ruleLibrary,
 ];
 

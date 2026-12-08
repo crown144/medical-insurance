@@ -55,7 +55,7 @@ const result: RouteRecordRaw = {
         title: 'Task Result Details',
         icon: 'mdi:format-list-bulleted-type',
         // hideInMenu: true, // 您注释掉了，说明想在菜单显示，没问题
-        activeMenu: '/task/manage/execution', // 建议加上：让左侧菜单保持高亮在任务执行或结果中心
+        activeMenu: '/task/case-audit', // Keep the Task Execution submenu highlighted.
       },
     },
 
@@ -70,7 +70,7 @@ const result: RouteRecordRaw = {
         title: 'Audit Result Detail',
         icon: 'mdi:file-eye-outline',
         hideInMenu: true, // 这个通常需要隐藏，因为必须带参数才能看
-        activeMenu: '/task/manage/execution',
+        activeMenu: '/task/case-audit',
       },
     },
   ],

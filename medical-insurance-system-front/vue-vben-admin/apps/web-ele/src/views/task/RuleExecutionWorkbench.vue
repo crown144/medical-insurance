@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { ElMessage } from 'element-plus';
 import { ArrowLeft, BookOpenText, CircleCheckBig, ClipboardCheck, Download, FileSearch, FileText, History, Play, Search, Upload } from '@vben/icons';
@@ -27,11 +27,16 @@ import AuditDetail from '#/views/result/AuditDetail.vue';
 type Mode = 'case' | 'replay';
 type ReviewAction = 'system_feedback' | 'violation_appeal';
 const router = useRouter();
+const route = useRoute();
 interface RuleItem { id: number; drug_name?: string; drugName?: string; description?: string; type: string; rule_code?: string }
 interface DemoCase { hospitalization_id: string; patient_name?: string }
 interface TaskRun { id: number; name: string; status: string; hospitalization_ids?: string[]; selectedSchemas?: string[]; rules?: any[] }
 
-const mode = ref<Mode>('case');
+const mode = computed<Mode>(() => route.name === 'HistoricalInspectionReplay' ? 'replay' : 'case');
+const pageTitle = computed(() => mode.value === 'replay' ? 'Inspection Replay' : 'Task Execution');
+const openInspectionReplay = () => {
+  void router.push('/task/historical-replay');
+};
 const cases = ref<DemoCase[]>([]);
 const rules = ref<RuleItem[]>([]);
 const selectedCases = ref<string[]>([]);
@@ -478,12 +483,19 @@ onUnmounted(stopPolling);
 
 <template>
   <div class="workbench">
-    <header class="workbench-header"><span class="workbench-header__icon" aria-hidden="true"><ClipboardCheck :size="24" :stroke-width="1.75" /></span><div><h1>Task Execution</h1><p>Run compiled rules on demo cases or replay historical inspection findings.</p></div></header>
-    <el-tabs v-model="mode" class="mode-tabs">
-      <el-tab-pane label="Case-based Audit" name="case" />
-      <el-tab-pane label="Historical Inspection Replay" name="replay" />
-    </el-tabs>
-
+    <header class="workbench-header">
+      <span class="workbench-header__icon" aria-hidden="true"><ClipboardCheck :size="24" :stroke-width="1.75" /></span>
+      <div class="workbench-header__copy">
+        <h1>{{ pageTitle }}</h1>
+        <p v-if="mode === 'replay'" class="workbench-header__subtitle">Replay audits from historical inspection findings and compare the results with RuleFlow.</p>
+      </div>
+      <div v-if="mode === 'case'" class="workbench-header__actions">
+        <el-button class="historical-upload-button" @click="openInspectionReplay">
+          <Upload :size="15" :stroke-width="1.8" aria-hidden="true" />
+          Upload Historical Inspection Results
+        </el-button>
+      </div>
+    </header>
     <section v-if="mode === 'case'" class="config-card" v-loading="loadingSetup">
       <div class="config-grid">
         <div class="config-panel config-panel--cases">
@@ -492,12 +504,8 @@ onUnmounted(stopPolling);
               <span class="panel-icon panel-icon--clinical" aria-hidden="true"><FileText :size="19" :stroke-width="1.75" /></span>
               <h2>Demo Cases</h2>
             </div>
-            <div class="section-heading__actions">
-              <el-upload :auto-upload="false" :show-file-list="false" accept=".json,application/json" :on-change="uploadCase" :disabled="uploadingCase" class="case-upload"><el-button link type="primary" :loading="uploadingCase"><Upload :size="15" aria-hidden="true" />Upload Case</el-button></el-upload>
-              <el-button link type="primary" @click="toggleAllCases">{{ selectedCases.length === cases.length && cases.length ? 'Clear' : 'Select all' }}</el-button>
-            </div>
           </div>
-          <p class="section-heading__desc">Select one or more anonymized cases, or upload a JSON medical record.</p>
+          <p class="section-heading__desc">Select demo cases or upload your own medical records.</p>
           <el-checkbox-group v-model="selectedCases" class="choice-list case-list">
             <el-checkbox v-for="item in cases" :key="item.hospitalization_id" :label="item.hospitalization_id" class="choice-item" :class="{ 'is-selected': selectedCases.includes(item.hospitalization_id) }">
               <span class="case-item__id">{{ item.hospitalization_id }}</span>
@@ -505,6 +513,10 @@ onUnmounted(stopPolling);
             </el-checkbox>
           </el-checkbox-group>
           <el-empty v-if="!loadingSetup && cases.length === 0" description="No demo cases available" :image-size="72" />
+          <div class="panel-actions">
+            <el-upload :auto-upload="false" :show-file-list="false" accept=".json,application/json" :on-change="uploadCase" :disabled="uploadingCase" class="case-upload"><el-button class="compact-action" :loading="uploadingCase"><Upload :size="15" :stroke-width="1.8" aria-hidden="true" />Upload Case</el-button></el-upload>
+            <el-button class="compact-action" @click="toggleAllCases">{{ selectedCases.length === cases.length && cases.length ? 'Clear' : 'Select all' }}</el-button>
+          </div>
         </div>
         <div class="config-panel config-panel--rules">
           <div class="section-heading">
@@ -512,13 +524,9 @@ onUnmounted(stopPolling);
               <span class="panel-icon panel-icon--clinical" aria-hidden="true"><BookOpenText :size="19" :stroke-width="1.75" /></span>
               <h2>Rule Library</h2>
             </div>
-            <div class="section-heading__actions">
-              <el-button link type="primary" @click="router.push({ name: 'PolicyUploadEntry' })">Add Rule</el-button>
-              <el-button link type="primary" :disabled="selectableFilteredRules.length === 0" @click="toggleVisibleRules">{{ allVisibleRulesSelected ? 'Clear visible' : 'Select all' }}</el-button>
-            </div>
+            <el-input v-model="ruleSearch" placeholder="Search rules" clearable class="rule-search rule-search--header"><template #prefix><Search :size="16" aria-hidden="true" /></template></el-input>
           </div>
-          <p class="section-heading__desc">Compiled rules available for this audit run.</p>
-          <el-input v-model="ruleSearch" placeholder="Search rules" clearable class="rule-search"><template #prefix><Search :size="16" aria-hidden="true" /></template></el-input>
+          <p class="section-heading__desc">Select existing rules or add new rules.</p>
           <el-checkbox-group v-model="selectedRuleIds" class="choice-list rule-list">
             <el-checkbox v-for="rule in filteredRules" :key="rule.id" :label="rule.id" :disabled="!isCompiledRule(rule)" class="choice-item choice-item--rule" :class="{ 'is-selected': selectedRuleIds.includes(rule.id), 'is-uncompiled': !isCompiledRule(rule) }">
               <strong>{{ labelRule(rule) }}</strong>
@@ -529,6 +537,10 @@ onUnmounted(stopPolling);
             </el-checkbox>
           </el-checkbox-group>
           <el-empty v-if="!loadingSetup && filteredRules.length === 0" description="No rules match the current search" :image-size="72" />
+          <div class="panel-actions">
+            <el-button class="compact-action" @click="router.push('/rule-discovery')">Add Rule</el-button>
+            <el-button class="compact-action" :disabled="selectableFilteredRules.length === 0" @click="toggleVisibleRules">{{ allVisibleRulesSelected ? 'Clear visible' : 'Select all' }}</el-button>
+          </div>
         </div>
       </div>
       <div class="config-footer">
@@ -536,21 +548,12 @@ onUnmounted(stopPolling);
           <span class="count"><i class="count__mark" aria-hidden="true"></i><b>{{ selectedCases.length }}</b> case{{ selectedCases.length === 1 ? '' : 's' }}</span>
           <span class="count count--rules"><i class="count__mark" aria-hidden="true"></i><b>{{ selectedRules.length }}</b> rule{{ selectedRules.length === 1 ? '' : 's' }} selected</span>
         </div>
-        <el-button type="primary" :loading="running" :disabled="!selectedCases.length || !selectedRules.length" @click="runCaseAudit"><Play v-if="!running" :size="16" aria-hidden="true" />Run Audit</el-button>
+        <el-button class="run-audit-button" type="primary" :loading="running" :disabled="!selectedCases.length || !selectedRules.length" @click="runCaseAudit"><Play v-if="!running" :size="16" aria-hidden="true" />Run Audit</el-button>
       </div>
     </section>
 
     <section v-else class="config-card replay-card">
-      <div class="replay-heading">
-        <div class="replay-heading__title">
-          <span class="panel-icon panel-icon--clinical" aria-hidden="true"><History :size="19" :stroke-width="1.75" /></span>
-          <h2>Historical Inspection Replay</h2>
-        </div>
-        <div class="replay-heading__actions">
-          <el-button class="download-example" @click="downloadReplayExample"><Download :size="16" aria-hidden="true" />Historical Audit Results 1.xlsx</el-button>
-        </div>
-      </div>
-      <p class="replay-heading__desc">Replay audits from historical inspection findings and compare the results with RuleFlow.</p>
+      <div class="replay-content-row">
       <el-upload :key="replayUploadKey" class="replay-uploader" :auto-upload="false" :show-file-list="false" accept=".xlsx,.xls" :disabled="replayRunning" :on-change="selectReplayFile">
         <div v-if="replayUploadState === 'empty'" class="upload-empty">
           <span class="upload-icon"><Upload :size="22" :stroke-width="1.75" aria-hidden="true" /></span>
@@ -562,6 +565,10 @@ onUnmounted(stopPolling);
         </div>
         <div v-else class="upload-file-row"><span class="upload-icon"><FileText :size="22" aria-hidden="true" /></span><div class="file-meta"><el-tooltip :content="replayFile?.name" placement="top"><strong>{{ replayFile?.name }}</strong></el-tooltip><span v-if="replayUploadState === 'analyzing'">Analyzing file…</span><span v-else-if="replayUploadState === 'completed'">Analysis completed · {{ replayBatch?.success_count || 0 }} historical records imported</span><span v-else>Ready to analyze</span></div><div class="file-actions"><el-button :disabled="replayImporting || replayRunning">Replace</el-button><el-button v-if="replayUploadState === 'selected'" type="primary" :loading="replayImporting" @click.stop="analyzeReplayFile">Analyze File</el-button></div></div>
       </el-upload>
+        <div class="replay-heading__actions">
+          <el-button class="download-example" @click="downloadReplayExample"><Download :size="16" aria-hidden="true" />Download Example</el-button>
+        </div>
+      </div>
       <p v-if="replayError" class="replay-error">{{ replayError }}</p>
       <div v-if="replayAnalysis" class="mapping-review">
         <div class="mapping-review__heading">
@@ -591,7 +598,7 @@ onUnmounted(stopPolling);
       <el-collapse v-if="replayReadiness?.summary?.unavailable" class="unavailable-list"><el-collapse-item title="Unavailable historical records"><el-table :data="replayReadiness.items.filter((item: any) => item.status !== 'ready')" size="small"><el-table-column prop="hospitalizationNo" label="Hospitalization ID" width="180" /><el-table-column label="Status" width="190"><template #default="{ row }">{{ readinessStatus(row.status) }}</template></el-table-column><el-table-column prop="reason" label="Reason" min-width="360" /></el-table></el-collapse-item></el-collapse>
     </section>
 
-    <section v-if="activeTask && activeRunMode === mode" class="run-status"><div class="run-status__heading"><span class="panel-icon"><ClipboardCheck :size="18" aria-hidden="true" /></span><div><strong>{{ displayTaskName(activeTask) }}</strong><span>Task #{{ activeTask.id }}</span></div><el-tag size="small" :type="activeTask.status === 'failed' ? 'danger' : activeTask.status === 'completed' ? 'success' : 'info'">{{ activeTask.status }}</el-tag></div><el-progress :percentage="executionProgress" :status="activeTask.status === 'failed' ? 'exception' : activeTask.status === 'completed' ? 'success' : undefined" :indeterminate="activeTask.status === 'pending' || activeTask.status === 'running'" /></section>
+    <section v-if="activeTask && activeRunMode === mode && activeTask.status !== 'completed'" class="run-status"><div class="run-status__heading"><span class="panel-icon"><ClipboardCheck :size="18" aria-hidden="true" /></span><div><strong>{{ displayTaskName(activeTask) }}</strong><span>Task #{{ activeTask.id }}</span></div><el-tag size="small" :type="activeTask.status === 'failed' ? 'danger' : 'info'">{{ activeTask.status }}</el-tag></div><el-progress :percentage="executionProgress" :status="activeTask.status === 'failed' ? 'exception' : undefined" :indeterminate="activeTask.status === 'pending' || activeTask.status === 'running'" /></section>
 
     <section v-if="mode === 'replay' && alignment" class="alignment-summary"><h2><History :size="18" aria-hidden="true" />Historical Comparison Summary</h2><div class="summary-grid summary-grid--replay"><div><span>Historical records</span><strong>{{ alignment.summary.total }}</strong></div><div><span>Matched</span><strong>{{ alignment.summary.matched }}</strong></div><div><span>Disagreement</span><strong>{{ alignment.summary.disagreement }}</strong></div><div><span>Not evaluated</span><strong>{{ alignment.summary.notEvaluated }}</strong></div></div><el-table :data="alignment.items" size="small" max-height="320"><el-table-column prop="hospitalizationNo" label="Hospitalization ID" width="170" /><el-table-column prop="feijianIssue" label="Historical finding" min-width="260" show-overflow-tooltip /><el-table-column label="Comparison status" width="160"><template #default="{ row }"><el-tag size="small" effect="light" :type="alignmentTagType(row)" :class="`alignment-status--${row.comparisonStatus || row.matchStatus}`">{{ alignmentStatus(row) }}</el-tag></template></el-table-column><el-table-column label="Details" min-width="270"><template #default="{ row }">{{ row.comparisonReason || row.matchReasons?.[0] || '—' }}</template></el-table-column><el-table-column label="Evidence" width="180"><template #default="{ row }"><el-button v-if="row.matchStatus === 'matched' && row.systemResultId" link type="primary" @click="openResultDetail(row.hospitalizationNo, row.systemResultId)">View evidence</el-button><el-button v-else-if="row.comparisonStatus === 'disagreement' || row.matchStatus === 'disagreement' || row.matchStatus === 'partial' || row.matchStatus === 'unmatched'" link type="primary" @click="openMedicalRecord(row)">View medical record</el-button><el-button v-else-if="row.systemResultId" link type="primary" @click="openResultDetail(row.hospitalizationNo, row.systemResultId)">View evidence</el-button><span v-else>—</span></template></el-table-column></el-table></section>
 
@@ -640,12 +647,11 @@ onUnmounted(stopPolling);
      of the viewport. Without this it only covers its own content and
      the layout wrapper grey shows underneath. */
   min-height: 100%;
-  padding: 24px clamp(16px, 2vw, 32px) 40px;
+  padding: 16px clamp(16px, 2vw, 32px) 32px;
   color: var(--rf-ink);
   background: #f5f7fb;
 }
 .workbench > .workbench-header,
-.workbench > .mode-tabs,
 .workbench > .config-card,
 .workbench > .run-status,
 .workbench > .alignment-summary,
@@ -659,10 +665,10 @@ onUnmounted(stopPolling);
 .workbench-header {
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 92px;
-  margin-bottom: 20px;
-  padding: 4px 0 18px;
+  gap: 10px;
+  min-height: 56px;
+  margin-bottom: 12px;
+  padding: 0 0 8px;
   border-bottom: 1px solid #e2e8f0;
 }
 .workbench-header__icon,
@@ -675,17 +681,48 @@ onUnmounted(stopPolling);
   border: 1px solid #c8eaf0;
 }
 .workbench-header__icon {
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   border-radius: 8px;
 }
 .workbench-header h1 {
   margin: 0;
   color: #0f172a;
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 650;
   line-height: 1.18;
   letter-spacing: -0.015em;
+}
+.workbench-header__copy { min-width: 0; }
+.workbench-header__subtitle {
+  margin: 3px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 19px;
+}
+.workbench-header__actions {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.historical-upload-button {
+  display: inline-flex;
+  gap: 6px;
+  min-height: 32px;
+  align-items: center;
+  padding: 0 11px;
+  color: #334155;
+  background: #fff;
+  border-color: #cbd5e1;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.historical-upload-button:hover,
+.historical-upload-button:focus-visible {
+  color: #1e293b;
+  background: #f8fafc;
+  border-color: #94a3b8;
 }
 .workbench-header p {
   margin: 5px 0 0;
@@ -694,31 +731,37 @@ onUnmounted(stopPolling);
   line-height: 20px;
 }
 
-/* ---------- Mode tabs ---------- */
-.mode-tabs {
-  margin: 0 0 20px;
+.panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
 }
-.mode-tabs :deep(.el-tabs__header) {
-  margin: 0;
-  border-bottom: 1px solid #dfe5ef;
-}
-.mode-tabs :deep(.el-tabs__nav-wrap::after) {
-  display: none;
-}
-.mode-tabs :deep(.el-tabs__item) {
-  height: 44px;
-  padding: 0 22px;
-  color: #475569;
+.panel-actions .el-button {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 8px;
   font-size: 14px;
-  font-weight: 500;
 }
-.mode-tabs :deep(.el-tabs__item.is-active) {
-  color: #1d4ed8;
+.panel-actions .el-button svg {
+  flex: none;
+  margin-right: 6px;
+}
+.panel-actions .case-upload {
+  display: inline-flex;
+  margin-right: 0;
+}
+.panel-actions .el-button--primary {
+  background: #2563eb;
+  border-color: #2563eb;
   font-weight: 600;
 }
-.mode-tabs :deep(.el-tabs__active-bar) {
-  height: 2px;
-  background: #2563eb;
+.panel-actions .el-button--primary:not(.is-disabled):hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
 }
 
 /* ---------- Surfaces ---------- */
@@ -744,8 +787,8 @@ onUnmounted(stopPolling);
 }
 .run-status {
   display: block;
-  margin-top: 20px;
-  padding: 16px 20px;
+  margin-top: 16px;
+  padding: 12px 16px;
   background: #fff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
@@ -765,6 +808,7 @@ onUnmounted(stopPolling);
 .config-grid {
   display: grid;
   grid-template-columns: minmax(340px, 380px) minmax(0, 1fr);
+  grid-auto-rows: 350px;
   gap: 20px;
   align-items: stretch;
 }
@@ -772,6 +816,8 @@ onUnmounted(stopPolling);
 .config-grid > div {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
   min-width: 0;
   padding: 18px;
   background: #fff;
@@ -785,6 +831,12 @@ onUnmounted(stopPolling);
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+.config-panel--cases {
+  min-height: 0;
+}
+.config-panel--rules {
+  height: 100%;
 }
 
 /* ---------- Section heading ---------- */
@@ -864,10 +916,10 @@ onUnmounted(stopPolling);
   line-height: 20px;
 }
 .config-grid .section-heading__desc {
-  margin: 8px 0 0;
+  margin: 4px 0 0;
   color: #64748b;
   font-size: 13px;
-  line-height: 20px;
+  line-height: 18px;
 }
 .section-heading .el-button {
   min-height: 32px;
@@ -885,6 +937,33 @@ onUnmounted(stopPolling);
 .case-upload {
   display: inline-flex;
   margin-right: 8px;
+}
+.compact-action {
+  min-height: 30px !important;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  color: #334155 !important;
+  background: #fff !important;
+  border-color: #cbd5e1 !important;
+  border-radius: 7px !important;
+  font-size: 12px !important;
+}
+.compact-action:not(.is-disabled):hover,
+.compact-action:not(.is-disabled):focus-visible {
+  color: #1e293b !important;
+  background: #f8fafc !important;
+  border-color: #94a3b8 !important;
+}
+.run-audit-button {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.compact-action :deep(svg) {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
 }
 
 /* ---------- Choice list: shared structure ---------- */
@@ -947,6 +1026,13 @@ onUnmounted(stopPolling);
   overflow-y: auto;
   padding: 2px 6px 4px 0;
 }
+.config-panel--cases .case-list {
+  flex: 0 0 auto;
+  max-height: 190px;
+}
+.config-panel--cases .panel-actions {
+  margin-top: 8px;
+}
 .case-list :deep(.choice-item) {
   display: flex;
   align-items: center;
@@ -982,6 +1068,11 @@ onUnmounted(stopPolling);
 .rule-search {
   margin-top: 16px;
 }
+.rule-search--header {
+  flex: 0 1 220px;
+  width: 220px;
+  margin-top: 0;
+}
 .rule-search :deep(.el-input__wrapper) {
   min-height: 38px;
   border: 1px solid #e2e8f0;
@@ -1010,11 +1101,20 @@ onUnmounted(stopPolling);
   overflow-y: auto;
   padding: 2px 8px 4px 0;
 }
+.config-panel--rules .rule-search :deep(.el-input__wrapper) {
+  min-height: 36px;
+}
+.config-panel--rules .rule-list {
+  flex: 1 1 auto;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: none;
+}
 .rule-list :deep(.choice-item) {
   display: flex;
   align-items: flex-start;
-  min-height: 64px;
-  padding: 11px 13px;
+  min-height: 58px;
+  padding: 9px 11px;
 }
 .rule-list :deep(.choice-item.is-uncompiled),
 .rule-list :deep(.choice-item.is-uncompiled:hover) {
@@ -1265,11 +1365,14 @@ onUnmounted(stopPolling);
   gap: 10px;
 }
 .replay-heading__desc {
-  margin: 8px 0 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
   color: #64748b;
   font-size: 13px;
   line-height: 20px;
 }
+.replay-heading--actions-only { justify-content: flex-end; }
 .download-example {
   min-height: 38px;
   padding: 0 12px;
@@ -1277,9 +1380,16 @@ onUnmounted(stopPolling);
   border-color: #cbd5e1;
   border-radius: 8px;
 }
+.replay-content-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 20px;
+}
 .replay-uploader {
   display: block;
-  margin-top: 20px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 /* Element Plus renders the upload trigger as inline-flex, which lets it
    shrink-wrap to its content. Pinning it to the full width keeps the
@@ -1411,6 +1521,10 @@ onUnmounted(stopPolling);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: .01em;
+}
+.results-section :deep(th.el-table__cell) {
+  color: #0f172a;
+  font-weight: 700;
 }
 .mapping-review :deep(td.el-table__cell),
 .alignment-summary :deep(td.el-table__cell),
@@ -1556,7 +1670,7 @@ onUnmounted(stopPolling);
   flex-direction: row;
   align-items: center;
   width: 100%;
-  margin-top: 14px;
+  margin-top: 10px;
 }
 .run-status :deep(.el-progress-bar) {
   flex: 1;
@@ -1729,6 +1843,22 @@ onUnmounted(stopPolling);
 @media (max-width: 900px) {
   .config-grid {
     grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+    align-items: start;
+  }
+  .config-grid > div {
+    height: auto;
+    min-height: 0;
+  }
+  .config-panel--cases .case-list {
+    max-height: min(36vh, 320px);
+  }
+  .config-panel--rules {
+    height: auto;
+  }
+  .rule-search--header {
+    flex-basis: 200px;
+    width: 200px;
   }
   .case-list {
     max-height: min(36vh, 320px);
@@ -1756,6 +1886,13 @@ onUnmounted(stopPolling);
   }
   .file-actions {
     width: 100%;
+    justify-content: flex-end;
+  }
+  .replay-content-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .replay-content-row .replay-heading__actions {
     justify-content: flex-end;
   }
 }
@@ -1787,6 +1924,10 @@ onUnmounted(stopPolling);
   }
   .section-heading {
     align-items: flex-start;
+  }
+  .rule-search--header {
+    flex-basis: 100%;
+    width: 100%;
   }
   .section-heading__actions {
     width: 100%;

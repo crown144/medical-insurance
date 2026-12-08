@@ -5,7 +5,6 @@ import { useAccessStore } from '@vben/stores';
 import { startProgress, stopProgress } from '@vben/utils';
 
 import { accessRoutes, coreRouteNames } from '#/router/routes';
-import { demoRole } from '#/config/demo-role';
 
 import { generateAccess } from './access';
 
@@ -56,10 +55,10 @@ function setupAccessGuard(router: Router) {
     const resolvedRoute = router.resolve(decodeURIComponent(redirectPath));
     const isRoleScopedPath =
       to.path.startsWith('/task') || to.path.startsWith('/policy-upload') ||
-      to.path.startsWith('/rule') || to.path.startsWith('/rule-feedback');
-    const roleHome = demoRole.value === 'hospital'
-      ? '/task/manage/execution'
-      : '/rule/import/batch-convert';
+      to.path.startsWith('/rule');
+    const roleHome = to.path.startsWith('/rule')
+      ? '/rule/import/batch-convert'
+      : '/task/case-audit';
 
     return {
       ...(resolvedRoute.name === 'FallbackNotFound' && isRoleScopedPath
