@@ -144,8 +144,8 @@ const KNOWLEDGE: Record<string, MedicalKnowledgeEntry> = {
   },
   nucleosideNaive: {
     id: 'nucleoside-naive',
-    shortLabel: 'Nucleos(t)ide-naive',
-    title: 'Nucleos(t)ide analogue set',
+    shortLabel: 'Nucleoside analogues',
+    title: 'Nucleoside analogues',
     subtitle: '核苷（酸）类似物集合',
     description:
       'Nucleos(t)ide analogues associated with treatment-naive status.',

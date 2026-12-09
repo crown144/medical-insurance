@@ -31,7 +31,7 @@ const task: RouteRecordRaw = {
       name: 'HistoricalInspectionReplay',
       component: () => import('#/views/task/RuleExecutionWorkbench.vue'),
       meta: {
-        title: 'Inspection Replay',
+        title: 'Finding Verification',
         icon: 'lucide:history',
         keepAlive: true,
       },

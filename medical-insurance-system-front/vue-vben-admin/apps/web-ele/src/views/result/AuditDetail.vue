@@ -547,6 +547,13 @@ const eligibilitySummary = (v: ViolationItem) => {
   if (item?.status === 'insufficient_evidence') {
     return requirement ? `Evidence is insufficient to establish: ${requirement}` : 'Insufficient evidence; manual review needed.';
   }
+  if (
+    id === 'A6'
+    && item?.status === 'unsatisfied'
+    && getRuleNameEnglish(v.rule?.drug_name || v.rule?.drugName || '') === 'Entecavir Oral Solution'
+  ) {
+    return 'Prior nucleoside analogue treatment was documented; the patient does not meet the treatment-naive requirement.';
+  }
   if (requirement) {
     const diagnosis = requirement.replace(/^The patient has (?:a )?diagnosis of /i, '').replace(/\.$/, '');
     return /diagnosis of /i.test(requirement) ? `${diagnosis} diagnosis not established.` : `Requirement not established: ${requirement}`;

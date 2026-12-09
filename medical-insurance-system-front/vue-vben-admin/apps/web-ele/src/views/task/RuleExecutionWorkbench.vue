@@ -33,7 +33,7 @@ interface DemoCase { hospitalization_id: string; patient_name?: string }
 interface TaskRun { id: number; name: string; status: string; hospitalization_ids?: string[]; selectedSchemas?: string[]; rules?: any[] }
 
 const mode = computed<Mode>(() => route.name === 'HistoricalInspectionReplay' ? 'replay' : 'case');
-const pageTitle = computed(() => mode.value === 'replay' ? 'Inspection Replay' : 'Task Execution');
+const pageTitle = computed(() => mode.value === 'replay' ? 'External Audit Finding Verification' : 'Task Execution');
 const openInspectionReplay = () => {
   void router.push('/task/historical-replay');
 };
@@ -208,7 +208,10 @@ async function loadSetup() {
   loadingSetup.value = true;
   try {
     const [demoCases, allRules] = await Promise.all([getDemoCaseListApi(), getRuleListApi({ paginate: 'false' })]);
-    cases.value = (demoCases || []).map((item: DemoCase) => ({ ...item, hospitalization_id: normalizeId(item.hospitalization_id) }));
+    cases.value = (demoCases || [])
+      .map((item: DemoCase) => ({ ...item, hospitalization_id: normalizeId(item.hospitalization_id) }))
+      .sort((a: DemoCase, b: DemoCase) =>
+        Number(b.hospitalization_id === 'ZY00002314') - Number(a.hospitalization_id === 'ZY00002314'));
     rules.value = Array.isArray(allRules) ? allRules.filter((rule) => supportedTypes.has(rule.type)) : [];
     const compiledRuleIds = new Set(rules.value.filter(isCompiledRule).map((rule) => rule.id));
     selectedRuleIds.value = selectedRuleIds.value.filter((id) => compiledRuleIds.has(id));
@@ -487,12 +490,12 @@ onUnmounted(stopPolling);
       <span class="workbench-header__icon" aria-hidden="true"><ClipboardCheck :size="24" :stroke-width="1.75" /></span>
       <div class="workbench-header__copy">
         <h1>{{ pageTitle }}</h1>
-        <p v-if="mode === 'replay'" class="workbench-header__subtitle">Replay audits from historical inspection findings and compare the results with RuleFlow.</p>
+        <p v-if="mode === 'replay'" class="workbench-header__subtitle">Re-execute matched rules on the corresponding EMRs and compare RuleFlow outputs with externally reported audit findings.</p>
       </div>
       <div v-if="mode === 'case'" class="workbench-header__actions">
         <el-button class="historical-upload-button" @click="openInspectionReplay">
           <Upload :size="15" :stroke-width="1.8" aria-hidden="true" />
-          Upload Historical Inspection Results
+          Verify External Findings
         </el-button>
       </div>
     </header>
@@ -558,8 +561,8 @@ onUnmounted(stopPolling);
         <div v-if="replayUploadState === 'empty'" class="upload-empty">
           <span class="upload-icon"><Upload :size="22" :stroke-width="1.75" aria-hidden="true" /></span>
           <div class="upload-empty__copy">
-            <strong>Upload Historical Inspection Findings</strong>
-            <span>Select an Excel file (.xlsx) containing historical violation records.</span>
+            <strong>Upload External Audit Findings</strong>
+            <span>Upload an Excel file (.xlsx) containing findings from external inspections, manual reviews, or other audit systems.</span>
           </div>
           <el-button>Choose File</el-button>
         </div>
@@ -593,7 +596,7 @@ onUnmounted(stopPolling);
             <b class="readiness-count__value">{{ replayReadiness.summary.unavailable }}</b>
           </div>
         </div>
-        <el-button type="primary" :disabled="!replayReadiness?.summary?.ready" :loading="replayRunning" @click="runReplay">Run Inspection Replay</el-button>
+        <el-button type="primary" :disabled="!replayReadiness?.summary?.ready" :loading="replayRunning" @click="runReplay">Verify Findings</el-button>
       </div>
       <el-collapse v-if="replayReadiness?.summary?.unavailable" class="unavailable-list"><el-collapse-item title="Unavailable historical records"><el-table :data="replayReadiness.items.filter((item: any) => item.status !== 'ready')" size="small"><el-table-column prop="hospitalizationNo" label="Hospitalization ID" width="180" /><el-table-column label="Status" width="190"><template #default="{ row }">{{ readinessStatus(row.status) }}</template></el-table-column><el-table-column prop="reason" label="Reason" min-width="360" /></el-table></el-collapse-item></el-collapse>
     </section>
