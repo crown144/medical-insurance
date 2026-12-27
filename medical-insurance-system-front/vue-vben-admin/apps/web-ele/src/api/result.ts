@@ -45,7 +45,7 @@ export async function downloadTaskResultCasesApi(
   taskId: number | string,
 ): Promise<Blob> {
   const token = useAccessStore().accessToken;
-  const response = await baseRequestClient.get<Blob>(
+  const response = await baseRequestClient.get<{ data: Blob }>(
     `/tasks/${taskId}/download-result-cases/`,
     {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -56,3 +56,26 @@ export async function downloadTaskResultCasesApi(
 }
 
 export const pushViolationCluesApi = (data: any[]) => baseRequestClient.post('/results/push-clues/', { data });
+
+export interface RuleFeedbackPreview {
+  original_code: string;
+  proposed_code: string;
+  scope: 'task';
+  token: string;
+}
+
+export async function previewRuleFeedbackApi(id: number, feedback: string) {
+  const { data } = await baseRequestClient.post<{ data: RuleFeedbackPreview }>(
+    `${Api.Results}${id}/feedback/`,
+    { feedback },
+    { timeout: 180_000 },
+  );
+  return data;
+}
+
+export async function applyRuleFeedbackApi(id: number, token: string) {
+  const { data } = await baseRequestClient.post<{
+    data: { status: string; task_id: number };
+  }>(`${Api.Results}${id}/apply-feedback/`, { token });
+  return data;
+}

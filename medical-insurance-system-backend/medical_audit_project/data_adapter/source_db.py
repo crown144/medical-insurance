@@ -5,7 +5,8 @@ from sqlalchemy.engine import URL
 
 
 def get_source_db_config() -> Dict[str, Any]:
-    raw = settings.DATABASES.get('source_medical_db') or {}
+    raw = (getattr(settings, 'SOURCE_MEDICAL_DB_CONFIG', None)
+           or settings.DATABASES.get('source_medical_db') or {})
     config = {
         'host': raw.get('host') or raw.get('HOST') or '',
         'port': int(raw.get('port') or raw.get('PORT') or 3306),

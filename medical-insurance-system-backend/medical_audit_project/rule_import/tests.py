@@ -133,6 +133,7 @@ class ConfirmImportTests(TestCase):
         # 英文枚举映射为中文类型
         self.assertEqual(rule.type, RULE_TYPE_MAP['DRUG_RESTRICTION'])
         self.assertEqual(rule.drug_name, '艾普拉唑')
+        self.assertFalse(rule.status)
         first.refresh_from_db()
         self.assertTrue(first.is_imported)
         self.assertEqual(first.imported_rule_id, rule.rule_id)
@@ -150,6 +151,19 @@ class ConfirmImportTests(TestCase):
         result = import_to_rule_library(self.task, select_all=True)
         self.assertEqual(result['imported'], 0)
         self.assertEqual(Rule.objects.count(), 2)
+
+    def test_reimport_preserves_reviewed_code_and_skips_changed_text(self):
+        import_to_rule_library(self.task, select_all=True)
+        rule = Rule.objects.get(drug_name='艾普拉唑')
+        rule.rule_code = 'def execute_rule(ctx): return submit_result(False)'
+        rule.save()
+        save_extracted_rules(self.task, [dict(SAMPLE_RULES[0], constraint_value='变更后')])
+        result = import_to_rule_library(self.task, select_all=True)
+        self.assertEqual(result['skipped'], 1)
+        rule.refresh_from_db()
+        self.assertFalse(rule.status)
+        self.assertEqual(rule.description, SAMPLE_RULES[0]['constraint_value'])
+        self.assertIn('submit_result', rule.rule_code)
 
 
 @override_settings(MEDIA_ROOT=_MEDIA)

@@ -7,15 +7,6 @@ from collections import defaultdict
 
 logger = logging.getLogger(__name__)
 
-# DeepSeek API配置 - 注释掉，待服务器部署后启用
-# DEEPSEEK_CONFIG = {
-#     "deepseek-r1": {
-#         'api_key': 'sk-87a571f6553c48b2ad4ed94356be4c11',
-#         'api_base': 'http://10.130.252.83:1025/v1',
-#         'model_name': 'DeepSeek-R1',
-#     }
-# }
-
 def detect_duplicate_charges(patient_json: dict) -> list:
     """
     检测重复收费违规（符合925标准）

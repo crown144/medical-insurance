@@ -5,14 +5,7 @@ import { useRouter } from 'vue-router';
 import { Page, VbenModal } from '@vben/common-ui';
 import SourceText from './SourceText.vue';
 
-import {
-  CircleCheck,
-  Delete,
-  Edit,
-  Plus,
-  Search,
-  Warning,
-} from '@element-plus/icons-vue';
+import { View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 import {
@@ -30,6 +23,7 @@ type RuleType =
   | '过度医疗'
   | '虚记费用'
   | '挂床住院'
+  | '分解住院'
   | '其他类型';
 
 const props = defineProps<{ ruleType?: RuleType }>();
@@ -43,6 +37,7 @@ const ruleTypeToRouteName: Record<RuleType, string> = {
   过度医疗: 'RuleOverMedical',
   虚记费用: 'RuleFakeFee',
   挂床住院: 'RuleHangingBed',
+  分解住院: 'RuleSplitAdmission',
   其他类型: 'RuleOther',
 };
 
@@ -517,6 +512,7 @@ function formatParams(params: any) {
           <el-option label="过度医疗" value="过度医疗" />
           <el-option label="虚记费用" value="虚记费用" />
           <el-option label="挂床住院" value="挂床住院" />
+          <el-option label="分解住院" value="分解住院" />
           <el-option label="其他类型" value="其他类型" />
         </el-select>
 
@@ -685,8 +681,9 @@ function formatParams(params: any) {
             <el-option label="超标准收费" value="超标准收费" />
             <el-option label="过度医疗" value="过度医疗" />
             <el-option label="虚记费用" value="虚记费用" />
-          <el-option label="挂床住院" value="挂床住院" />
-          <el-option label="其他类型" value="其他类型" />
+            <el-option label="挂床住院" value="挂床住院" />
+            <el-option label="分解住院" value="分解住院" />
+            <el-option label="其他类型" value="其他类型" />
           </el-select>
         </el-form-item>
 

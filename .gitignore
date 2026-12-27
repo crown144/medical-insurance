@@ -30,6 +30,7 @@ lerna-debug.log*
 .env.development.local
 .env.test.local
 .env.production.local
+.env.hainan-emr-url
 
 # OS
 .DS_Store
@@ -59,3 +60,18 @@ media/
 *.swp
 *.swo
 *~
+
+# Local deliveries, database snapshots and case exports
+/outputs/
+/medical_insurance.sql
+/audit_package.zip
+/medical-insurance-system-backend/medical_audit_project.zip
+/medical-insurance-system-backend/medical_audit_project/medical_insurance
+/medical-insurance-system-backend/medical_audit_project/all_medical_data.json
+/medical-insurance-system-backend/medical_audit_project/mock_patient_data/
+/medical-insurance-system-backend/medical_audit_project/mock_patient_data.zip
+/medical-insurance-system-backend/medical_audit_project/feijian_imports/
+/medical-insurance-system-backend/medical_audit_project/rules/services.zip
+/medical-insurance-system-backend/medical_audit_project/报错.txt
+/medical-insurance-system-backend/medical_audit_project/result_limit_v2(1).json
+/三个系统数据库访问说明.docx

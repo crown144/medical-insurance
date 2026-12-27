@@ -7,6 +7,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   createRule,
   deleteRule,
+  downloadRuleExportApi,
   getRuleList,
   toggleRuleStatus,
   updateRule,
@@ -15,6 +16,7 @@ import {
 const router = useRouter();
 
 const loading = ref(false);
+const exporting = ref(false);
 const list = ref<any[]>([]);
 const total = ref(0);
 const currentPage = ref(1);
@@ -40,7 +42,7 @@ const form = reactive({
   ruleCode: '',
 });
 
-const typeOptions = ['超限定用药', '重复收费', '超标准收费', '过度医疗', '虚记费用', '挂床住院', '其他类型'];
+const typeOptions = ['超限定用药', '重复收费', '超标准收费', '过度医疗', '虚记费用', '挂床住院', '分解住院', '其他类型'];
 const statusOptions = [
   { label: '启用', value: 'true' },
   { label: '停用', value: 'false' },
@@ -53,6 +55,7 @@ const routeMap: Record<string, string> = {
   '过度医疗': 'RuleOverMedical',
   '虚记费用': 'RuleFakeFee',
   '挂床住院': 'RuleHangingBed',
+  '分解住院': 'RuleSplitAdmission',
   '其他类型': 'RuleOther',
 };
 
@@ -103,6 +106,18 @@ const fetchData = async () => {
 const handleSearch = () => {
   currentPage.value = 1;
   fetchData();
+};
+
+const handleExport = async () => {
+  exporting.value = true;
+  try {
+    await downloadRuleExportApi();
+  } catch (error) {
+    console.error(error);
+    ElMessage.error('导出规则失败，请稍后重试');
+  } finally {
+    exporting.value = false;
+  }
 };
 
 const handleReset = () => {
@@ -241,6 +256,9 @@ onMounted(fetchData);
       </div>
       <div class="header-actions">
         <el-button type="primary" @click="openAdd">新增</el-button>
+        <el-button :loading="exporting" @click="handleExport">
+          导出全部规则及字段
+        </el-button>
         <el-input
           v-model="searchForm.keyword"
           clearable

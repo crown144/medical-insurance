@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CaseIssuesButton from '../../components/CaseIssuesButton.vue';
 // 引入类型
 import type { TaskItem } from '../../api/model/taskModel';
 
@@ -247,7 +248,7 @@ onMounted(() => {
 
           <el-table-column
             label="操作"
-            width="200"
+            width="280"
             fixed="right"
             align="center"
           >
@@ -257,17 +258,23 @@ onMounted(() => {
                 link
                 :icon="View"
                 @click="handleViewResult(row)"
-                :disabled="row.status !== 'completed'"
+                :disabled="!['completed', 'failed'].includes(row.status)"
               >
                 查看明细
               </el-button>
+              <CaseIssuesButton
+                  v-if="['completed', 'failed'].includes(row.status)"
+                  :task-id="row.id"
+                  :task-name="row.name"
+                  link
+                />
               <span class="sep">|</span>
               <el-button
                 type="primary"
                 link
                 :icon="Document"
                 @click="handleDownload(row)"
-                :disabled="row.status !== 'completed'"
+                :disabled="!['completed', 'failed'].includes(row.status)"
               >
                 下载
               </el-button>
@@ -283,7 +290,7 @@ onMounted(() => {
             :page-sizes="[10, 20, 50]"
             background
             layout="total, sizes, prev, pager, next, jumper"
-            @size-change="handlePageChange"
+            @size-change="handlePageChange(1)"
             @current-change="handlePageChange"
           />
         </div>

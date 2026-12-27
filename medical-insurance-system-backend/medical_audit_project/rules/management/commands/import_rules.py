@@ -3,7 +3,7 @@
 import json
 from django.core.management.base import BaseCommand
 from rules.models import Rule, MedicalCode
-from django.db import transaction
+from django.db import connection, transaction
 
 class Command(BaseCommand):
     help = '从 JSON 文件导入药品代码和所有规则到数据库'
@@ -21,7 +21,11 @@ class Command(BaseCommand):
                 for item in medical_data if item.get('code') and item.get('国家医保药品名称')
             ]
             with transaction.atomic():
-                MedicalCode.objects.bulk_create(codes_to_create, ignore_conflicts=True)
+                if connection.features.supports_ignore_conflicts:
+                    MedicalCode.objects.bulk_create(codes_to_create, ignore_conflicts=True)
+                else:
+                    for code in codes_to_create:
+                        MedicalCode.objects.get_or_create(code=code.pk, defaults={'name': code.name})
             self.stdout.write(self.style.SUCCESS(f'成功导入 {len(codes_to_create)} 条药品代码记录。'))
         except FileNotFoundError:
             self.stdout.write(self.style.WARNING('警告: all_medical_data.json 文件未找到，跳过药品代码导入。'))
@@ -52,13 +56,13 @@ class Command(BaseCommand):
                         if not rule_id:
                             continue
 
-                        _, created = Rule.objects.update_or_create(
+                        _, created = Rule.objects.get_or_create(
                             rule_id=rule_id,
                             defaults={
                                 'drug_name': drug_name, # key 就是药品名称
                                 'description': rule_item.get('ruleDescription', ''),
                                 'logic_expression': rule_item.get('logicExpression', ''),
-                                'status': True, # 默认为启用
+                                'status': False,  # 只有旧版表达式，未生成执行代码
                                 'type': '超限定用药' # 默认为超限定用药
                             }
                         )
@@ -67,7 +71,7 @@ class Command(BaseCommand):
                         else:
                             updated_count += 1
             
-            self.stdout.write(self.style.SUCCESS(f'导入规则完成！新增 {created_count} 条，更新 {updated_count} 条。'))
+            self.stdout.write(self.style.SUCCESS(f'导入规则完成！新增草稿 {created_count} 条，保留已有规则 {updated_count} 条。'))
         except FileNotFoundError:
             self.stdout.write(self.style.ERROR('错误: result_limit_v2(1).json 文件未找到！请将其放在项目根目录。'))
         except json.JSONDecodeError:

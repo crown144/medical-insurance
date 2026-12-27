@@ -11,7 +11,8 @@ class OptionalSchemaBooleanField(models.BooleanField):
 
     def get_attname_column(self):
         name, column = super().get_attname_column()
-        if getattr(settings, 'LEGACY_DATABASE_COMPATIBILITY', True):
+        if (getattr(settings, 'LEGACY_DATABASE_COMPATIBILITY', True)
+                and not getattr(settings, 'RULE_SOFT_DELETE_ENABLED', False)):
             column = None
         return name, column
 
@@ -32,3 +33,8 @@ class OptionalSchemaBooleanField(models.BooleanField):
         if not self.concrete:
             return None
         return super().formfield(**kwargs)
+
+    def get_db_prep_save(self, value, connection):
+        value = super().get_db_prep_save(value, connection)
+        adapter = getattr(connection.ops, 'adapt_booleanfield_value', None)
+        return adapter(value, self) if adapter else value

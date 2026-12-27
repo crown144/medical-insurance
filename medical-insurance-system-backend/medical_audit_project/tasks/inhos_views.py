@@ -8,7 +8,9 @@ from rest_framework.views import APIView
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, OperationalError
 
+from data_adapter.emr_db import HainanEmrUnavailableError, search_hainan_emr_visits
 from data_adapter.source_db import get_source_sqlalchemy_url
+from .models import Task
 
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,58 @@ def _parse_month(value, field_name):
         raise QueryParameterError(f'{field_name} 必须使用 YYYY-MM 格式') from exc
 
 
+def _discharge_month_range(start_value, end_value):
+    if not start_value:
+        if end_value:
+            raise QueryParameterError('填写结束月份时必须同时填写开始月份')
+        return None, None, None
+    start_date = _parse_month(start_value, '开始月份')
+    end_month = _parse_month(end_value, '结束月份') if end_value else start_date
+    if end_month < start_date:
+        raise QueryParameterError('结束月份不能早于开始月份')
+    month_count = (end_month.year - start_date.year) * 12 + end_month.month - start_date.month + 1
+    if month_count > settings.INHOS_QUERY_MAX_MONTHS:
+        raise QueryParameterError(f'查询范围不能超过 {settings.INHOS_QUERY_MAX_MONTHS} 个月')
+    try:
+        end_date = _next_month(end_month)
+    except ValueError:
+        raise QueryParameterError('结束月份超出支持范围') from None
+    return start_date, end_date, f'{start_value} 至 {end_value or start_value}'
+
+
+def _query_hainan_visits(request):
+    org_code = (request.GET.get('mdc_org_cd') or settings.SOURCE_MDC_ORG_CD or '').strip()
+    if not org_code or len(org_code) > 64:
+        raise QueryParameterError('请填写1至64个字符的医疗机构代码')
+    disease_name = (request.GET.get('dss_nm') or '').strip()
+    if len(disease_name) > 255:
+        raise QueryParameterError('病种名称不能超过255个字符')
+    if (request.GET.get('drug_name') or '').strip():
+        raise QueryParameterError('海南三医病历按机构、出院月份和病种筛选住院号')
+    start_date, end_date, date_range = _discharge_month_range(
+        (request.GET.get('start_date') or '').strip(), (request.GET.get('end_date') or '').strip()
+    )
+    limit = settings.INHOS_QUERY_MAX_RESULTS
+    inhos_numbers, truncated = search_hainan_emr_visits(
+        org_code, limit=limit, dss_nm=disease_name, start=start_date, end=end_date
+    )
+    result = {
+        'success': True,
+        'inhos_numbers': inhos_numbers,
+        'count': len(inhos_numbers),
+        'truncated': truncated,
+        'limit': limit,
+        'filter_type': Task.DataSource.HAINAN_EMR,
+    }
+    if disease_name:
+        result['dss_nm'] = disease_name
+    if date_range:
+        result['date_range'] = date_range
+    if truncated:
+        result['warning'] = f'结果超过单次返回上限 {limit} 条，请缩小月份范围或指定病种名称'
+    return result
+
+
 def _build_query(request):
     start_value = (request.GET.get('start_date') or '').strip()
     end_value = (request.GET.get('end_date') or '').strip()
@@ -49,28 +103,16 @@ def _build_query(request):
     conditions = []
     date_range = None
     if start_value:
-        start_date = _parse_month(start_value, '开始月份')
-        end_month = _parse_month(end_value, '结束月份') if end_value else start_date
-        if end_month < start_date:
-            raise QueryParameterError('结束月份不能早于开始月份')
-        month_count = (
-            (end_month.year - start_date.year) * 12
-            + end_month.month - start_date.month + 1
-        )
-        if month_count > settings.INHOS_QUERY_MAX_MONTHS:
-            raise QueryParameterError(
-                f'查询范围不能超过 {settings.INHOS_QUERY_MAX_MONTHS} 个月'
-            )
+        start_date, end_date, date_range = _discharge_month_range(start_value, end_value)
         params.update({
             'start_datetime': start_date,
-            'end_datetime': _next_month(end_month),
+            'end_datetime': end_date,
         })
         conditions.extend([
             'h.DSCG_DT_TM >= :start_datetime',
             'h.DSCG_DT_TM < :end_datetime',
             'h.MDC_ORG_CD = :mdc_org_cd',
         ])
-        date_range = f'{start_value} 至 {end_value or start_value}'
 
     if start_value and drug_name:
         filter_type = 'date_and_drug'
@@ -145,6 +187,11 @@ def _database_error_status(exc):
 class InhosNumbersAPIView(APIView):
     def get(self, request):
         try:
+            source = request.GET.get('data_source') or Task.DataSource.LEGACY
+            if source == Task.DataSource.HAINAN_EMR:
+                return Response({'code': 0, 'result': _query_hainan_visits(request)})
+            if source != Task.DataSource.LEGACY:
+                raise QueryParameterError('请选择支持的病历数据源')
             sql, params, filter_type, date_range, drug_filter = _build_query(request)
             inhos_numbers, truncated = _execute_query(sql, params)
             limit = settings.INHOS_QUERY_MAX_RESULTS
@@ -171,6 +218,10 @@ class InhosNumbersAPIView(APIView):
             return Response(
                 {'code': 400, 'message': str(exc)},
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+        except HainanEmrUnavailableError as exc:
+            return Response(
+                {'code': 503, 'message': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except (DBAPIError, OSError) as exc:
             logger.exception('查询住院号时数据库访问失败')

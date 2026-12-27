@@ -1,13 +1,22 @@
 import logging
+import datetime as datetime_module
 import json
 import re
 from copy import deepcopy
-from datetime import datetime
+from functools import partial
+from datetime import date, datetime, timedelta
 from dateutil import parser as date_parser
-from typing import List, Dict, Any, Union
+from typing import List, Dict, Any, Union, Optional, Tuple, Set
+from cases.hainan import HainanRuleContext
+from engine.imported_drugs import imported_drug_evidence
+from engine.rule_compat import (EXPENSE_RULE, alternative_medication_names, check_expense_links,
+                                compiled_rule, effective_code)
+from engine.rule_locations import runtime_reason
 import requests
 from pricings.models import StandardChargeItem
 from rules.models import Rule  # 导入 Rule 模型
+from engine.rule_diagnostics import RuleExecutionError, RuleReads
+from engine.split_admission import SPLIT_TYPE
 from engine.order_charge_evidence import (
     OrderChargeEvidenceList,
     filter_order_charge_evidence,
@@ -17,6 +26,11 @@ from engine.order_charge_evidence import (
 )
 
 logger = logging.getLogger(__name__)
+
+RULE_DEFAULTS = dict(
+    List=List, Dict=Dict, Optional=Optional, Any=Any, Tuple=Tuple, Set=Set,
+    Union=Union, date=date, timedelta=timedelta, datetime=datetime, date_parser=date_parser,
+)
 
 # ==========================================
 # L1 函数
@@ -140,6 +154,10 @@ def filter_list(
                 # 逻辑：actual 必须完全等于列表中的某一项
                 is_hit = actual_value in match_value
 
+            elif operator == "startswith":
+                prefixes = match_value if isinstance(match_value, list) else [match_value]
+                is_hit = any(str_actual.startswith(str(prefix)) for prefix in prefixes)
+
             # ... 其他操作符 (==, >, <) 保持不变 ...
             elif operator == "==":
                 is_hit = str_actual == str(match_value)
@@ -231,7 +249,7 @@ RULE_LLM_URL = "http://127.0.0.1:54320/v1/chat/completions"
 RULE_LLM_MODEL = "qwen3-30b-a3b"
 
 
-def _parse_llm_boolean(answer: str) -> bool:
+def _parse_llm_boolean(answer: str, *, strict=False) -> bool:
     """仅接受明确的肯定回答，避免把“不是”误判成“是”。"""
     normalized = (answer or "").strip().lower()
     first_line = normalized.splitlines()[0].strip(" \t\r\n。！!，,；;") if normalized else ""
@@ -239,13 +257,17 @@ def _parse_llm_boolean(answer: str) -> bool:
         return True
     if first_line in {"否", "不是", "no", "false"}:
         return False
+    if strict:
+        raise RuleExecutionError('模型未返回有效的是非判断。')
     logger.warning("LLM回答不符合是/否约束，按否处理：%s", answer)
     return False
 
 
-def llm_bool(context_text: str, question: str) -> bool:
+def llm_bool(context_text: str, question: str, *, strict=False) -> bool:
     """调用已部署的病历抽取模型，返回其明确的“是/否”判断。"""
     if not context_text or len(context_text) < 2:
+        if strict:
+            raise RuleExecutionError('缺少模型判断所需的病历文本。')
         return False
 
     prompt = (
@@ -273,8 +295,12 @@ def llm_bool(context_text: str, question: str) -> bool:
         result = response.json()
         answer = result.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
         logger.info("--- [LLM RESPONSE] ---\nEndpoint: %s\nAnswer: %s", RULE_LLM_URL, answer)
-        return _parse_llm_boolean(answer)
+        return _parse_llm_boolean(answer, strict=strict)
+    except RuleExecutionError:
+        raise
     except Exception as exc:
+        if strict:
+            raise RuleExecutionError('规则依赖的模型服务调用失败或响应无效。') from None
         logger.error("LLM调用错误: %s", exc)
         return False
 
@@ -487,7 +513,8 @@ def preprocess_patient_data(patient_json: dict):
         for item in flat_med_list:
             if isinstance(item, dict):
                 # 规则代码常查找 "药品通用名"，而数据中可能是 "药物名称"
-                if "药品通用名" not in item and "药物名称" in item:
+                if (not isinstance(patient_json, HainanRuleContext)
+                        and "药品通用名" not in item and "药物名称" in item):
                     item["药品通用名"] = item["药物名称"]
                     mapped_count += 1
         
@@ -572,19 +599,30 @@ def _upgrade_legacy_short_order_rule_code(rule_code: str) -> str:
     return upgraded
 
 
-def check_indication_rule(patient_json: dict, target_rules=None) -> list:
+def check_indication_rule(patient_json: dict, target_rules=None, *, strict=False, on_error=None) -> list:
     """
     Wrapper for execute_db_rules to maintain compatibility.
     Targeting '超限定用药' rules.
     """
-    return execute_db_rules(patient_json, rule_type='超限定用药', target_rules=target_rules)
+    return execute_db_rules(patient_json, rule_type='超限定用药', target_rules=target_rules, strict=strict, on_error=on_error)
 
-def execute_db_rules(patient_json: dict, rule_type: str, target_rules=None) -> list:
+def execute_db_rules(patient_json: dict, rule_type: str, target_rules=None, *, strict=False, on_error=None) -> list:
 
     logger.info(f"[RuleEngineV2] Starting check for type='{rule_type}'...")
     
 
-    preprocess_patient_data(patient_json)
+    if rule_type == SPLIT_TYPE:
+        # Keep IDs and dates tied to the verified input, independent of any
+        # evidence returned by the editable rule.
+        first = patient_json.get('前次住院', {})
+        second = patient_json.get('本次住院', {})
+        split_item = {
+            'hospitalization_ids': [first.get('住院号'), second.get('住院号')],
+            '前次住院': first.copy(), '本次住院': second.copy(),
+            '入院相隔天数': patient_json.get('入院相隔天数'),
+        }
+    else:
+        preprocess_patient_data(patient_json)
     
 
     if target_rules is not None:
@@ -592,28 +630,29 @@ def execute_db_rules(patient_json: dict, rule_type: str, target_rules=None) -> l
         # “本任务未选择此类规则”，不能回退为执行规则库中的全部启用规则。
         # 需确保只执行属于当前 rule_type 的规则，防止规则混用
         all_target_rules = target_rules
-        rules = [r for r in all_target_rules if r.type == rule_type]
+        rules = [r for r in all_target_rules if r.type == rule_type and not getattr(r, 'is_deleted', False)]
         logger.info(f"[RuleEngineV2] Using {len(rules)} provided target rules (filtered from {len(all_target_rules)} total).")
     else:
         # 否则，从数据库查询
         rules = Rule.objects.filter(type=rule_type, status=True)
+        if Rule._meta.get_field('is_deleted').concrete:
+            rules = rules.filter(is_deleted=False)
         if not rules.exists():
             logger.warning(f"[RuleEngineV2] No active rules found with type='{rule_type}'.")
             return []
         logger.info(f"[RuleEngineV2] Loaded {rules.count()} rules from DB.")
     
     all_results = []
-    ctx = patient_json
-    
 
-    exec_globals = {
+    common_globals = {
         'get_val': get_val,
         'filter_list': filter_list,
         'calc_stats': calc_stats, # 新增 calc_stats
         'list_contains': list_contains,
         'is_compare': is_compare, # Added for Price Check logic
-        'llm_bool': llm_bool,
+        'llm_bool': partial(llm_bool, strict=True) if on_error else llm_bool,
         'get_order_frequency_evidence': get_order_frequency_evidence,
+        'imported_drug_evidence': imported_drug_evidence,
         'submit_result': submit_result,
         'json': json,
         're': re,
@@ -623,11 +662,32 @@ def execute_db_rules(patient_json: dict, rule_type: str, target_rules=None) -> l
     
 
     for rule in rules:
-        if not rule.rule_code or not rule.rule_code.strip():
-            logger.warning(f"Rule {rule.rule_id} has no code. Skipping.")
-            continue
-            
+        reads = None
+        runtime_rule_code = rule.rule_code or ''
         try:
+            code = effective_code(rule)
+            runtime_rule_code = code
+            if not code.strip():
+                raise RuleExecutionError('缺少执行代码。')
+            exec_globals = common_globals.copy()
+            ctx = patient_json
+            if getattr(rule, 'uses_feedback', False):
+                from rules.services.feedback_code import FEEDBACK_BUILTINS
+                exec_globals['__builtins__'] = FEEDBACK_BUILTINS
+                # A model-generated list operation must not change later rules' input.
+                ctx = deepcopy(patient_json)
+            else:
+                # Historical code uses both datetime.strptime and datetime.datetime.
+                # Explicit imports in the code take precedence over these defaults.
+                exec_globals.update(RULE_DEFAULTS)
+                if re.search(r'\bdatetime\.(?:datetime|timedelta|date)\b', code):
+                    exec_globals['datetime'] = datetime_module
+            if (isinstance(patient_json, HainanRuleContext) and rule.rule_id == EXPENSE_RULE
+                    and not getattr(rule, 'uses_feedback', False)
+                    and 'ORDER_NO' in code):
+                check_expense_links(patient_json)
+            if rule_type == SPLIT_TYPE and not all(split_item['hospitalization_ids']):
+                raise RuleExecutionError('分解住院需传入同一患者两次住院的就诊信息。')
             logger.info(f"Executing rule: {rule.rule_id} ({rule.drug_name})")
             
 
@@ -636,43 +696,63 @@ def execute_db_rules(patient_json: dict, rule_type: str, target_rules=None) -> l
             exec_globals['rule_id'] = rule.rule_id
             use_charge_frequency = _is_order_frequency_rule(rule)
             exec_globals['filter_list'] = _make_rule_filter_list(use_charge_frequency)
+            paired_names = (rule_type == '超限定用药' and isinstance(ctx, HainanRuleContext)
+                            and not getattr(rule, 'uses_feedback', False) and alternative_medication_names(code))
+            if on_error:
+                reads = RuleReads(ctx, get_val, exec_globals['filter_list'], paired_names=paired_names)
+                exec_globals.update(get_val=reads.get_val, filter_list=reads.filter_list)
             if use_charge_frequency:
                 logger.info("[RuleEngineV2] Charge evidence enabled for order-frequency rule %s.", rule.rule_id)
 
-            exec_locals = {}
+            runtime_rule_code = _upgrade_legacy_short_order_rule_code(code)
+            # Helpers, imports and constants declared alongside execute_rule
+            # must be visible to the function, but never to the next rule.
+            exec(compiled_rule(runtime_rule_code), exec_globals)
+            execute_func = exec_globals.get('execute_rule')
             
+            if not callable(execute_func):
+                raise RuleExecutionError('缺少 execute_rule 入口函数。')
 
-            runtime_rule_code = _upgrade_legacy_short_order_rule_code(rule.rule_code)
-            exec(runtime_rule_code, exec_globals, exec_locals)
-            
-            execute_func = exec_locals.get('execute_rule')
-            
-            if not execute_func or not callable(execute_func):
-                logger.error(f"Rule {rule.rule_id} does not define 'execute_rule(ctx)'.")
-                continue
+            res = execute_func(reads.context if reads else ctx)
+            if (strict or on_error) and (
+                not isinstance(res, dict)
+                or not isinstance(res.get('is_applicable'), bool)
+                or not isinstance(res.get('is_compliant'), bool)
+            ):
+                raise RuleExecutionError('返回了无效的审核结果。')
 
-            res = execute_func(ctx)
-
+            if reads and reads.missing and (not res['is_applicable'] or not reads.context.has_value):
+                raise RuleExecutionError('；'.join(sorted(reads.missing)) + '。')
             if not res.get('is_applicable', False):
                 continue
+
+            if paired_names:
+                summary = (res.get('evidence') or {}).get('summary') or {}
+                if (isinstance(summary, dict) and summary.get('constraint') in ('限女性使用', '限男性使用')
+                        and summary.get('is_female') is False and summary.get('is_male') is False):
+                    raise RuleExecutionError('缺少可核实的患者性别，无法核对用药限制。')
                 
             if not res.get('is_compliant', True):
                 logger.info(f"[RuleEngineV2] Violation found for rule {rule.rule_id}")
 
                 evidence = res.get("evidence", {})
-                violation_item = build_charge_violation_item(
-                    patient_json=patient_json,
-                    rule=rule,
-                    rule_type=rule_type,
-                    evidence=evidence,
-                )
-                highlights = build_charge_highlights(
-                    violation_item["收费明细"], evidence
-                )
+                reason = res.get('failure_message', f'违反{rule_type}规则')
+                if rule_type == SPLIT_TYPE:
+                    violation_item = split_item
+                    previous_id, current_id = split_item['hospitalization_ids']
+                    reason = f'前次住院号 {previous_id}，本次住院号 {current_id}。{reason}'
+                else:
+                    violation_item = build_charge_violation_item(
+                        patient_json=patient_json,
+                        rule=rule,
+                        rule_type=rule_type,
+                        evidence=evidence,
+                    )
+                highlights = build_charge_highlights(violation_item.get("收费明细", []), evidence)
                 
                 all_results.append({
                     "passed": False,
-                    "reason": res.get('failure_message', f'违反{rule_type}规则'),
+                    "reason": reason,
                     "ruleId": rule.rule_id,
                     "item": violation_item,
                     "highlights": highlights,
@@ -687,9 +767,21 @@ def execute_db_rules(patient_json: dict, rule_type: str, target_rules=None) -> l
             else:
                 logger.info(f"Rule {rule.rule_id} passed.")
                 
-        except Exception as e:
-            logger.error(f"Error executing rule {rule.rule_id}: {e}", exc_info=True)
-            
+        except Exception as exc:
+            if on_error:
+                if reads:
+                    reason = reads.failure(exc, rule.rule_code)
+                elif isinstance(exc, RuleExecutionError):
+                    reason = str(exc)
+                else:
+                    reason = '规则配置异常，无法准备执行。'
+                on_error(rule, runtime_reason(rule, runtime_rule_code, exc, reason, reads))
+            elif strict:
+                reason = str(exc) if isinstance(exc, RuleExecutionError) else '执行失败，请核对规则代码与病历字段。'
+                raise RuleExecutionError(f'规则 {rule.rule_id} {reason}') from None
+            else:
+                logger.exception('Error executing rule %s', rule.rule_id)
+
     return all_results
 
 # ==========================================

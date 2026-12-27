@@ -1,3 +1,4 @@
+from django.http import JsonResponse
 from django_filters import rest_framework as django_filters
 from rest_framework import filters as drf_filters
 from rest_framework import status, viewsets
@@ -5,9 +6,13 @@ from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
+from tasks.models import Task
+from engine.rule_compat import entry_problem
+
 from .models import Rule
-from .serializers import RuleSerializer
-from .services import AgentAService
+from .serializers import RuleChoiceSerializer, RuleSerializer
+from .services import AgentAService, RuleCompilationError
+from .services.rule_export import build_rule_export
 
 
 class OptionalPagination(PageNumberPagination):
@@ -42,11 +47,47 @@ class RuleViewSet(viewsets.ModelViewSet):
     search_fields = ['drug_name', 'rule_id', 'description']
     ordering_fields = ['id', 'drug_name', 'created_at']
 
+    def get_serializer_class(self):
+        if self.action == 'list' and self.request.query_params.get('view') == 'selector':
+            return RuleChoiceSerializer
+        return super().get_serializer_class()
+
     def get_queryset(self):
         queryset = super().get_queryset()
         if Rule._meta.get_field('is_deleted').concrete:
             queryset = queryset.filter(is_deleted=False)
+        if self.get_serializer_class() is RuleChoiceSerializer:
+            queryset = queryset.defer('rule_code', 'logic_expression')
         return queryset
+
+    @action(detail=False, methods=['get'], url_path='export', url_name='export')
+    def export_rules(self, request):
+        queryset = self.get_queryset().order_by('rule_id', 'id')
+        task_id_param = request.query_params.get('task_id')
+        task = None
+        filename = 'audit-rules.json'
+        if task_id_param is not None:
+            try:
+                task_id = int(task_id_param)
+            except ValueError:
+                task_id = 0
+            if not 0 < task_id <= 2**63 - 1:
+                return Response({'detail': '任务 ID 必须是有效的正整数。'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                task = Task.objects.values('id', 'data_source', 'selected_schemas').get(pk=task_id)
+            except Task.DoesNotExist:
+                return Response({'detail': '任务不存在。'}, status=status.HTTP_404_NOT_FOUND)
+            queryset = queryset.filter(taskrule__task_id=task_id)
+            filename = f'audit-rules-task-{task_id}.json'
+
+        response = JsonResponse(
+            build_rule_export(queryset, task),
+            content_type='application/json; charset=utf-8',
+            json_dumps_params={'ensure_ascii': False, 'indent': 2},
+        )
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
     def destroy(self, request, *args, **kwargs):
         if not Rule._meta.get_field('is_deleted').concrete:
@@ -70,7 +111,10 @@ class RuleViewSet(viewsets.ModelViewSet):
         if not rule_text:
             return Response({'code': 1, 'message': '规则文本不能为空', 'result': None}, status=status.HTTP_400_BAD_REQUEST)
 
-        generated = AgentAService.build(rule_text)
+        try:
+            generated = AgentAService.build(rule_text)
+        except RuleCompilationError as exc:
+            return Response({'code': 1, 'message': str(exc), 'result': exc.result}, status=exc.status_code)
         return Response({
             'code': 0,
             'message': 'ok',
@@ -109,6 +153,12 @@ class RuleViewSet(viewsets.ModelViewSet):
         if not drug_name or not description or not rule_type or status_value in [None, ''] or not rule_code:
             return Response({'code': 1, 'message': '入库参数不完整', 'result': None}, status=status.HTTP_400_BAD_REQUEST)
 
+        try:
+            compile(rule_code, '<rule>', 'exec')
+        except SyntaxError as exc:
+            return Response({'code': 1, 'message': f'执行代码语法错误（第 {exc.lineno} 行）：{exc.msg}',
+                             'result': None}, status=status.HTTP_400_BAD_REQUEST)
+
         if isinstance(status_value, str) and status_value.strip() in {'1', '0'}:
             enabled = status_value.strip() == '1'
         elif isinstance(status_value, bool):
@@ -116,6 +166,10 @@ class RuleViewSet(viewsets.ModelViewSet):
         else:
             enabled = bool(int(status_value)) if str(status_value).isdigit() else False
 
+        if enabled:
+            problem = entry_problem(rule_code, allow_item=not Rule._meta.get_field('is_deleted').concrete)
+            if problem:
+                return Response({'code': 1, 'message': problem, 'result': None}, status=status.HTTP_400_BAD_REQUEST)
         rule_obj, created = Rule.objects.update_or_create(
             rule_id=rule_id or f'R-{drug_name}',
             defaults={
@@ -154,7 +208,10 @@ class RuleViewSet(viewsets.ModelViewSet):
         if not rule_text:
             return Response({'code': 1, 'message': '规则文本不能为空', 'result': None}, status=status.HTTP_400_BAD_REQUEST)
 
-        generated = AgentAService.build(rule_text)
+        try:
+            generated = AgentAService.build(rule_text)
+        except RuleCompilationError as exc:
+            return Response({'code': 1, 'message': str(exc), 'result': exc.result}, status=exc.status_code)
         if not isinstance(case_json, dict):
             case_json = {}
 

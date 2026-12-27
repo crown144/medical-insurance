@@ -2,9 +2,10 @@
 import type {
   InhosSearchParams,
   RuleItem,
+  TaskDataSource,
 } from '../../api/model/taskModel';
 
-import { nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Delete, Plus, Refresh, Search } from '@element-plus/icons-vue';
@@ -18,6 +19,8 @@ import {
   ElIcon,
   ElInput,
   ElMessage,
+  ElOption,
+  ElSelect,
   ElTable,
   ElTableColumn,
   ElTag,
@@ -35,6 +38,8 @@ import {
 interface NewTaskForm {
   name: string;
   mdc_org_cd: string;
+  data_source: TaskDataSource;
+  dss_nm: string;
   hospitalization_ids: string[];
   selected_rule_ids: number[]; // 超限定用药选中的ID
   discharge_date_start: string;
@@ -46,12 +51,15 @@ const router = useRouter();
 const form = ref<NewTaskForm>({
   name: '',
   mdc_org_cd: '',
+  data_source: 'legacy',
+  dss_nm: '',
   hospitalization_ids: [],
   selected_rule_ids: [],
   discharge_date_start: '',
   discharge_date_end: '',
   drug_name: '',
 });
+const usesHainanEmr = computed(() => form.value.data_source === 'hainan_emr');
 
 // --- UI 状态 ---
 const caseInputVisible = ref(false);
@@ -64,6 +72,7 @@ const detectionSchemes = ref({
   overStandard: false,
   otherType: false,
   hangingBed: false,
+  splitAdmission: false,
 });
 const allRules = ref<RuleItem[]>([]);
 const isLoadingRules = ref(true);
@@ -73,6 +82,7 @@ const isLoadingInhos = ref(false);
 const inhosSearchResults = ref<string[]>([]);
 const inhosSearchWarning = ref('');
 const inhosSearchLimit = ref(0);
+let inhosSearchRequest = 0;
 
 /** 规则名提取：从描述中提取规则名 (复用自 RuleDetail.vue) */
 function extractRuleName(desc: string) {
@@ -120,10 +130,18 @@ const isLoadingOtherRules = ref(false);
 const otherRuleSearchQuery = ref('');
 const selectedOtherRuleIds = ref<number[]>([]);
 
-const hangingBedRules = ref<RuleItem[]>([]);
-const isLoadingHangingBedRules = ref(false);
-const hangingBedRuleSearchQuery = ref('');
-const selectedHangingBedRuleIds = ref<number[]>([]);
+const admissionSchemes = reactive(
+  ([
+    { key: 'hangingBed', name: '挂床住院' },
+    { key: 'splitAdmission', name: '分解住院' },
+  ] as const).map((scheme) => ({
+    ...scheme,
+    loading: false,
+    search: '',
+    rules: [] as RuleItem[],
+    selectedIds: [] as number[],
+  })),
+);
 
 // --- 业务逻辑 ---
 
@@ -139,6 +157,7 @@ const loadRepeatRules = async () => {
       search: repeatRuleSearchQuery.value.trim() || undefined,
       type__in: '重复收费', // 过滤类型
       paginate: 'false',
+      view: 'selector',
     };
     const res = await getRuleListApi(params);
     repeatRules.value = processRules(res);
@@ -167,6 +186,7 @@ const loadOverStandardRules = async () => {
       search: overStandardRuleSearchQuery.value.trim() || undefined,
       type__in: '超标准收费', // 过滤类型
       paginate: 'false',
+      view: 'selector',
     };
     const res = await getRuleListApi(params);
     overStandardRules.value = processRules(res);
@@ -195,6 +215,7 @@ const loadOtherRules = async () => {
       // 兼容此前导入为“其他”的历史规则。
       type__in: '其他类型,其他',
       paginate: 'false',
+      view: 'selector',
     };
     const res = await getRuleListApi(params);
     otherRules.value = processRules(res);
@@ -211,31 +232,35 @@ watch(
   { deep: true },
 );
 
-const loadHangingBedRules = async () => {
-  if (!detectionSchemes.value.hangingBed) {
-    hangingBedRules.value = [];
-    return;
-  }
-  isLoadingHangingBedRules.value = true;
-  try {
-    const res = await getRuleListApi({
-      search: hangingBedRuleSearchQuery.value.trim() || undefined,
-      type__in: '挂床住院',
-      paginate: 'false',
-    });
-    hangingBedRules.value = processRules(res);
-  } catch (error) {
-    console.error('加载挂床住院规则失败', error);
-  } finally {
-    isLoadingHangingBedRules.value = false;
-  }
-};
-
-watch(
-  [() => detectionSchemes.value.hangingBed, hangingBedRuleSearchQuery],
-  loadHangingBedRules,
-  { deep: true },
-);
+for (const scheme of admissionSchemes) {
+  watch(
+    [() => detectionSchemes.value[scheme.key], () => scheme.search],
+    async ([enabled, search], _, onCleanup) => {
+      let stale = false;
+      onCleanup(() => { stale = true; });
+      if (!enabled) {
+        scheme.rules = [];
+        scheme.selectedIds = [];
+        scheme.loading = false;
+        return;
+      }
+      scheme.loading = true;
+      try {
+        const res = await getRuleListApi({
+          search: search.trim() || undefined,
+          type__in: scheme.name,
+          paginate: 'false',
+          view: 'selector',
+        });
+        if (!stale) scheme.rules = processRules(res);
+      } catch {
+        if (!stale) ElMessage.error(`加载${scheme.name}规则失败，请重试`);
+      } finally {
+        if (!stale) scheme.loading = false;
+      }
+    },
+  );
+}
 
 // 选择事件处理
 const handleRepeatSelectionChange = (selectedRows: RuleItem[]) => {
@@ -250,10 +275,6 @@ const handleOtherSelectionChange = (selectedRows: RuleItem[]) => {
   selectedOtherRuleIds.value = selectedRows.map((row) => row.id);
 };
 
-const handleHangingBedSelectionChange = (selectedRows: RuleItem[]) => {
-  selectedHangingBedRuleIds.value = selectedRows.map((row) => row.id);
-};
-
 const loadAllRules = async () => {
   if (!detectionSchemes.value.overLimit) {
     allRules.value = [];
@@ -266,6 +287,7 @@ const loadAllRules = async () => {
       search: ruleSearchQuery.value.trim() || undefined,
       type__in: '超限定用药',
       paginate: 'false',
+      view: 'selector',
     };
     const res = await getRuleListApi(params);
     allRules.value = processRules(res);
@@ -276,30 +298,64 @@ const loadAllRules = async () => {
   }
 };
 
-watch([detectionSchemes, ruleSearchQuery], loadAllRules, { deep: true });
+watch([() => detectionSchemes.value.overLimit, ruleSearchQuery], loadAllRules);
 onMounted(loadAllRules);
+
+const clearInhosSearch = () => {
+  inhosSearchRequest += 1;
+  isLoadingInhos.value = false;
+  inhosSearchResults.value = [];
+  inhosSearchWarning.value = '';
+  inhosSearchLimit.value = 0;
+};
+
+watch(
+  [
+    () => form.value.data_source,
+    () => form.value.mdc_org_cd.trim(),
+    () => form.value.dss_nm.trim(),
+  ],
+  ([source], [previousSource]) => {
+    if (source === previousSource && !usesHainanEmr.value) return;
+    clearInhosSearch();
+    form.value.hospitalization_ids = [];
+  },
+  { flush: 'sync' },
+);
 
 const searchInhosNumbers = async () => {
   if (!form.value.mdc_org_cd.trim()) {
     ElMessage.warning('请输入医疗机构代码');
     return;
   }
-  if (!form.value.discharge_date_start && !form.value.drug_name.trim()) {
+  if (form.value.discharge_date_end && !form.value.discharge_date_start) {
+    ElMessage.warning('请选择开始月份');
+    return;
+  }
+  if (!usesHainanEmr.value && !form.value.discharge_date_start && !form.value.drug_name.trim()) {
     ElMessage.warning('请至少选择日期或输入药品名称进行筛选');
     return;
   }
+  clearInhosSearch();
+  const request = inhosSearchRequest;
   isLoadingInhos.value = true;
   try {
-    const params: InhosSearchParams = {};
-    params.mdc_org_cd = form.value.mdc_org_cd.trim();
+    const params: InhosSearchParams = {
+      mdc_org_cd: form.value.mdc_org_cd.trim(),
+    };
     if (form.value.discharge_date_start)
       params.start_date = form.value.discharge_date_start;
     if (form.value.discharge_date_end)
       params.end_date = form.value.discharge_date_end;
-    if (form.value.drug_name.trim())
+    if (usesHainanEmr.value) {
+      params.data_source = 'hainan_emr';
+      if (form.value.dss_nm.trim()) params.dss_nm = form.value.dss_nm.trim();
+    } else if (form.value.drug_name.trim()) {
       params.drug_name = form.value.drug_name.trim();
+    }
 
     const res = await searchInhosApi(params);
+    if (request !== inhosSearchRequest) return;
     inhosSearchResults.value = res.inhos_numbers || [];
     inhosSearchWarning.value = res.truncated ? (res.warning || '') : '';
     inhosSearchLimit.value = res.limit;
@@ -316,7 +372,7 @@ const searchInhosNumbers = async () => {
   } catch (error) {
     console.error(error);
   } finally {
-    isLoadingInhos.value = false;
+    if (request === inhosSearchRequest) isLoadingInhos.value = false;
   }
 };
 
@@ -338,9 +394,7 @@ const resetFilter = () => {
   form.value.discharge_date_start = '';
   form.value.discharge_date_end = '';
   form.value.drug_name = '';
-  inhosSearchResults.value = [];
-  inhosSearchWarning.value = '';
-  inhosSearchLimit.value = 0;
+  clearInhosSearch();
 };
 
 const clearSelectedInhos = () => {
@@ -362,9 +416,8 @@ const showCaseInput = () => {
 };
 
 const handleCaseInputConfirm = () => {
-  if (caseInputValue.value) {
-    form.value.hospitalization_ids.push(caseInputValue.value.trim());
-  }
+  const inhosNo = caseInputValue.value.trim();
+  if (inhosNo) selectInhosNumber(inhosNo);
   caseInputVisible.value = false;
   caseInputValue.value = '';
 };
@@ -378,6 +431,12 @@ const createTask = async () => {
   if (!form.value.mdc_org_cd.trim()) return ElMessage.warning('请输入医疗机构代码');
   if (form.value.hospitalization_ids.length === 0)
     return ElMessage.warning('请输入至少一个住院号');
+  if (
+    detectionSchemes.value.splitAdmission &&
+    new Set(form.value.hospitalization_ids.map((id) => id.trim()).filter(Boolean)).size < 2
+  ) {
+    return ElMessage.warning('分解住院需要至少两个不同的住院号');
+  }
 
   // 简化的校验逻辑...
   const selectedSchemas: string[] = [];
@@ -385,7 +444,15 @@ const createTask = async () => {
   if (detectionSchemes.value.repeatCharging) selectedSchemas.push('重复收费');
   if (detectionSchemes.value.overStandard) selectedSchemas.push('超标准收费');
   if (detectionSchemes.value.otherType) selectedSchemas.push('其他类型');
-  if (detectionSchemes.value.hangingBed) selectedSchemas.push('挂床住院');
+  const selectedAdmissions = admissionSchemes.filter(
+    (scheme) => detectionSchemes.value[scheme.key],
+  );
+  for (const scheme of selectedAdmissions) {
+    if (scheme.key === 'splitAdmission' && !scheme.selectedIds.length) {
+      return ElMessage.warning('请选择分解住院规则');
+    }
+    selectedSchemas.push(scheme.name);
+  }
 
   if (selectedSchemas.length === 0)
     return ElMessage.warning('请至少选择一个检测方案');
@@ -402,13 +469,22 @@ const createTask = async () => {
         ? selectedOverStandardRuleIds.value
         : []),
       ...(detectionSchemes.value.otherType ? selectedOtherRuleIds.value : []),
-      ...(detectionSchemes.value.hangingBed ? selectedHangingBedRuleIds.value : []),
+      ...selectedAdmissions.flatMap((scheme) => scheme.selectedIds),
     ];
+
+    if (usesHainanEmr.value && allSelectedRuleIds.length === 0) {
+      ElMessage.warning('请至少选择一条审核规则');
+      return;
+    }
 
     const payload = {
       name: form.value.name,
       mdc_org_cd: form.value.mdc_org_cd.trim(),
       hospitalization_ids: form.value.hospitalization_ids,
+      ...(usesHainanEmr.value && {
+        data_source: form.value.data_source,
+        dss_nm: form.value.dss_nm.trim(),
+      }),
       rule_ids: allSelectedRuleIds, // 统一提交
       selectedSchemas,
       // 移除旧的重复收费字段
@@ -418,8 +494,12 @@ const createTask = async () => {
     await createTaskApi(payload);
     ElMessage.success('任务创建成功');
     router.back();
-  } catch (error) {
-    console.error(error);
+  } catch (error: any) {
+    const details = error?.response?.data;
+    const validationMessage = details && typeof details === 'object'
+      ? Object.values(details).flat().find((item) => typeof item === 'string')
+      : undefined;
+    ElMessage.error(validationMessage || '创建任务失败，请重试');
   } finally {
     isCreatingTask.value = false;
   }
@@ -473,6 +553,25 @@ const goBack = () => router.back();
               clearable
             />
           </div>
+          <div class="query-item" style="width: 220px">
+            <label class="query-label" for="audit-data-source">病历来源</label>
+            <ElSelect id="audit-data-source" v-model="form.data_source" size="large">
+              <ElOption label="原始医疗库" value="legacy" />
+              <ElOption label="海南三医电子病历" value="hainan_emr" />
+            </ElSelect>
+          </div>
+          <div v-if="usesHainanEmr" class="query-item" style="width: 250px">
+            <label class="query-label" for="audit-disease-name">病种名称（可选）</label>
+            <ElInput
+              id="audit-disease-name"
+              v-model="form.dss_nm"
+              placeholder="同一住院号有多个病种时，请填写"
+              maxlength="255"
+              size="large"
+              clearable
+              @keyup.enter="searchInhosNumbers"
+            />
+          </div>
         </div>
       </div>
 
@@ -505,7 +604,7 @@ const goBack = () => router.back();
               </div>
             </div>
 
-            <div class="query-item">
+            <div v-if="!usesHainanEmr" class="query-item">
               <div class="query-label">药品名称</div>
               <ElInput
                 v-model="form.drug_name"
@@ -650,8 +749,10 @@ const goBack = () => router.back();
               border
             />
             <ElCheckbox
-              v-model="detectionSchemes.hangingBed"
-              label="挂床住院"
+              v-for="scheme in admissionSchemes"
+              :key="scheme.key"
+              v-model="detectionSchemes[scheme.key]"
+              :label="scheme.name"
               border
             />
           </div>
@@ -874,20 +975,20 @@ const goBack = () => router.back();
           </div>
         </ElCollapseTransition>
 
-        <ElCollapseTransition>
+        <ElCollapseTransition v-for="scheme in admissionSchemes" :key="scheme.key">
           <div
-            v-if="detectionSchemes.hangingBed"
+            v-if="detectionSchemes[scheme.key]"
             class="mt-4 border-t border-dashed border-gray-200 pt-4"
           >
             <div class="rule-header">
               <span class="sub-title"
-                >配置“挂床住院”规则
+                >配置“{{ scheme.name }}”规则
                 <span class="ml-2 text-xs text-blue-500"
-                  >已选 {{ selectedHangingBedRuleIds.length }} 条</span
+                  >已选 {{ scheme.selectedIds.length }} 条</span
                 ></span
               >
               <ElInput
-                v-model="hangingBedRuleSearchQuery"
+                v-model="scheme.search"
                 placeholder="搜索规则名称..."
                 :prefix-icon="Search"
                 style="width: 250px"
@@ -895,14 +996,17 @@ const goBack = () => router.back();
               />
             </div>
 
+            <p v-if="scheme.key === 'splitAdmission'" class="text-sm text-gray-600">
+              仅比对本任务内同一患者的多次住院，请选入相关住院号。
+            </p>
             <div class="table-card mt-4">
               <ElTable
-                :data="hangingBedRules"
-                v-loading="isLoadingHangingBedRules"
+                :data="scheme.rules"
+                v-loading="scheme.loading"
                 height="350"
                 border
                 class="task-table"
-                @selection-change="handleHangingBedSelectionChange"
+                @selection-change="(rows: RuleItem[]) => scheme.selectedIds = rows.map((row) => row.id)"
                 row-key="id"
               >
                 <ElTableColumn
@@ -931,7 +1035,7 @@ const goBack = () => router.back();
       </div>
     </div>
   </div>
-</template>)
+</template>
 
 <style scoped>
 /* =========================================
@@ -1140,6 +1244,7 @@ const goBack = () => router.back();
 /* 规则配置 */
 .checkbox-group-styled {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
 }
 .rule-table-container {

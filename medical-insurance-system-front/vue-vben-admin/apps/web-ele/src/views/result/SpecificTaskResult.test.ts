@@ -17,6 +17,7 @@ vi.mock('element-plus', () => ({
   ElMessage: { error: messageError, success: vi.fn() },
   ElMessageBox: { confirm: vi.fn() },
 }));
+vi.mock('@vben/utils', () => ({ downloadFileFromBlob: vi.fn() }));
 vi.mock('../../api/request', () => ({ baseRequestClient: { get: getTask } }));
 vi.mock('../../api/result', () => ({
   getTaskResultListApi: getResults,
@@ -40,6 +41,7 @@ function mountResult() {
     global: {
       stubs: Object.fromEntries(
         [
+          'ElDialog',
           'ElForm',
           'ElFormItem',
           'ElInput',
@@ -66,12 +68,45 @@ describe('任务结果分页与自动刷新', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
-    getTask.mockResolvedValue({ data: { name: 'task', status: 'completed' } });
+    getTask.mockResolvedValue({
+      data: { name: 'task', status: 'completed', rule_issues: [] },
+    });
     getResults.mockResolvedValue(result(1));
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('有未完成记录时，首次加载和刷新都不会自动读取明细或报告', async () => {
+    getTask.mockResolvedValue({
+      data: { name: '任务', status: 'completed', self_reflection: '未完成 75328 次' },
+    });
+    getResults.mockResolvedValue({ data: { count: 0, results: [] } });
+    const wrapper = mountResult();
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'CaseIssuesButton' }).exists()).toBe(true);
+    await (wrapper.vm as any).syncTaskState();
+    await flushPromises();
+    expect(getTask.mock.calls.map(([url]) => url)).toEqual(['/tasks/12/', '/tasks/12/']);
+    wrapper.unmount();
+  });
+
+  it('展示前后两次住院号，详情仍使用真实的主住院号', async () => {
+    getResults.mockResolvedValueOnce({
+      data: { count: 1, results: [{
+        id: 41,
+        hospitalization_id: 'case-2',
+        hospitalization_ids: ['case-1', 'case-2'],
+        rule: { type: '分解住院', drug_name: '分解住院' },
+      }] },
+    });
+    const wrapper = mountResult();
+    await flushPromises();
+    expect((wrapper.vm as any).tableData[0]).toMatchObject({
+      hosNo: 'case-2', visits: ['case-1', 'case-2'],
+    });
+    wrapper.unmount();
   });
 
   it('先前分页的慢响应不会覆盖用户最新选择的分页结果', async () => {

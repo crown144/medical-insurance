@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import CaseIssuesButton from '../../components/CaseIssuesButton.vue';
 // 2. 导入类型 (Type) - 必须加 type 关键字！
 import type { TaskItem } from '../../api/model/taskModel';
 
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { Delete, Download, Search, View } from '@element-plus/icons-vue';
@@ -44,6 +45,8 @@ const isLoading = ref(false);
 const taskDetailVisible = ref(false);
 const currentTaskDetail = ref<Partial<TaskItemDisplay>>({});
 let pollingInterval: null | number = null;
+let active = false;
+let requestId = 0;
 
 const taskStatusOptions = [
   { value: 'pending', label: '待处理' },
@@ -93,6 +96,8 @@ function calcProgress(status: string) {
 
 // Load Tasks
 const loadTasks = async () => {
+  if (!active || document.hidden) return;
+  const id = ++requestId;
   isLoading.value = true;
   try {
     const params = {
@@ -104,9 +109,10 @@ const loadTasks = async () => {
     };
 
     const res = await getTaskListApi(params);
+    if (requestId !== id) return;
 
     // Map backend data to frontend display format
-    allTasks.value = res.results.map((task) => ({
+    allTasks.value = res.results.map((task: TaskItem) => ({
       ...task,
       taskName: task.name,
       selectedSchemas: task.selectedSchemas || [],
@@ -123,13 +129,15 @@ const loadTasks = async () => {
   } catch (error) {
     console.error('Failed to load tasks:', error);
   } finally {
-    isLoading.value = false;
+    if (requestId === id) isLoading.value = false;
   }
 };
 
 const startPolling = () => {
   if (pollingInterval) return;
-  pollingInterval = window.setInterval(loadTasks, 5000);
+  pollingInterval = window.setInterval(() => {
+    if (!isLoading.value) void loadTasks();
+  }, 5000);
 };
 
 const stopPolling = () => {
@@ -142,11 +150,14 @@ const stopPolling = () => {
 // --- Actions ---
 
 const handleSearch = () => {
-  currentPage.value = 1;
-  loadTasks();
+  if (currentPage.value === 1) void loadTasks();
+  else currentPage.value = 1;
 };
 
-// src/views/task/TaskExecution.vue
+const resetSearch = () => {
+  searchForm.value = { id: '', search: '', status: '' };
+  handleSearch();
+};
 
 const executeTask = async (task: TaskItemDisplay) => {
   if (task.status === 'running') return ElMessage.warning('任务正在运行中');
@@ -192,7 +203,7 @@ const viewTaskDetail = (task: TaskItemDisplay) => {
     name: 'ResultTaskItems', // 🔴 必须对应 result.ts 里配置的路由名称
     query: {
       taskId: String(task.id),
-      taskName: task.name, // 顺便把任务名传过去显示在标题上
+      taskName: task.name,
     },
   });
 };
@@ -235,15 +246,22 @@ watch(
   },
 );
 
-onMounted(() => {
-  loadTasks();
+function activate() {
+  if (active) return;
+  active = true;
+  void loadTasks();
   document.addEventListener('visibilitychange', handleVisibilityChange);
-});
-
-onUnmounted(() => {
+}
+function deactivate() {
+  active = false;
+  requestId++;
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   stopPolling();
-});
+}
+onMounted(activate);
+onActivated(activate);
+onDeactivated(deactivate);
+onUnmounted(deactivate);
 </script>
 
 <template>
@@ -421,6 +439,12 @@ onUnmounted(() => {
                 </div>
 
                 <div class="op-line op-line--second">
+                  <CaseIssuesButton
+                  v-if="['completed', 'failed'].includes(row.status)"
+                  :task-id="row.id"
+                  :task-name="row.name"
+                  link
+                />
                   <el-button
                     link
                     type="danger"
@@ -494,6 +518,12 @@ onUnmounted(() => {
         <el-divider content-position="left">基础信息</el-divider>
 
         <el-descriptions :column="2" border>
+          <el-descriptions-item label="病历来源">
+            {{ currentTaskDetail.data_source === 'hainan_emr' ? '海南三医电子病历' : '原始医疗库' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="currentTaskDetail.dss_nm" label="病种名称">
+            {{ currentTaskDetail.dss_nm }}
+          </el-descriptions-item>
           <el-descriptions-item label="检测方案">
             <el-tag
               v-for="s in currentTaskDetail.selectedSchemas"

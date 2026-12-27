@@ -10,7 +10,10 @@ from datetime import datetime
 from io import BytesIO
 from urllib.parse import quote
 from docx.shared import Pt, RGBColor, Cm 
+from tasks.models import Task
 from .models import Result
+from .report_generator import report_issues
+from engine.rule_locations import diagnostic_text
 
 def set_font_style(run, font_name='宋体', size=None, bold=None, color_rgb=None, underline=None):
     """一个辅助函数，用于统一设置文字样式"""
@@ -31,6 +34,8 @@ def generate_task_report_docx(task_id, issue_number):
     """
     根据任务ID生成带特定样式的Word报告。
     """
+    task = Task.objects.only('rule_issues', 'summary', 'status').get(pk=task_id)
+    issues = report_issues(task)
     results = Result.objects.filter(task_id=task_id).select_related('rule').order_by('id')
     
     document = Document()
@@ -90,20 +95,22 @@ def generate_task_report_docx(task_id, issue_number):
     table.alignment = WD_ALIGN_PARAGRAPH.CENTER # 表格整体居中
       # 总可用宽度约为 15.8 cm (A4 21cm - 左右边距 2.6*2)
     column_widths = {
-        0: Cm(0.8),   # 序号 (窄)
-        1: Cm(2.5),   # 医疗机构名称
-        2: Cm(3.0),   # 患者住院号
-        3: Cm(1.5),   # 违规类型
-        4: Cm(1.5),   # 违规项目
-        5: Cm(8.0),   # 违规原因 (显著加宽)
-        6: Cm(2.5),   # 有关依据 (显著加宽)
-    } # 总和: 0.8 + 2.5 + 3.0 + 2.0 + 2.5 + 2.5 + 2.5 = 15.8 cm
+        0: Cm(1.0),   # 序号 (窄)
+        1: Cm(2.2),   # 医疗机构名称
+        2: Cm(2.4),   # 患者住院号
+        3: Cm(1.7),   # 违规类型
+        4: Cm(1.7),   # 违规项目
+        5: Cm(4.0),   # 违规原因
+        6: Cm(2.6),   # 有关依据 (显著加宽)
+    }
     # 设置表头样式
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
     hdr_cells = table.rows[0].cells
     for i, header_text in enumerate(table_headers):
          # 设置列宽
         if i in column_widths:
             table.columns[i].width = column_widths[i]
+            hdr_cells[i].width = column_widths[i]
         p = hdr_cells[i].paragraphs[0]
         run = p.add_run(header_text)
         set_font_style(run, font_name='黑体', size=10.5, bold=True)
@@ -128,7 +135,7 @@ def generate_task_report_docx(task_id, issue_number):
         # 其他列
         cell_data = [
             "海南医学院第一附属医院",
-            result.hospitalization_id,
+            ' → '.join(result.hospitalization_ids),
             result.rule.type if result.rule else "N/A",
             result.rule.drug_name if result.rule else "N/A",
             result.reason or "",
@@ -141,9 +148,41 @@ def generate_task_report_docx(task_id, issue_number):
 
     # --- 6. 添加总结段落 ---
     document.add_paragraph()
-    p2 = document.add_paragraph("结合以上数据：海南医学院第一附属医院的收费中存在如上疑似违规情况，建议结合临床实际开展调查，明确原因。")
-    for run in p2.runs:
-        set_font_style(run, font_name='仿宋_GB2312', size=16)
+    if issues:
+        count = sum(len(issue['住院号']) for issue in issues)
+        rule_count = len({issue['规则编号'] for issue in issues})
+        conclusion = (f'已记录疑似违规 {len(results)} 项。另有 {rule_count} 条规则共 {count} 次审核未完成，'
+                      '涉及的病例和原因见表2。请补齐相关内容后重新审核。')
+    elif results:
+        conclusion = '结合以上数据：海南医学院第一附属医院的收费中存在如上疑似违规情况，建议结合临床实际开展调查，明确原因。'
+    elif task.status == Task.Status.FAILED:
+        conclusion = task.summary or '任务执行失败，未完成审核。'
+    else:
+        conclusion = '本次审核未产生违规记录。'
+    set_font_style(document.add_paragraph().add_run(conclusion), font_name='仿宋_GB2312', size=16)
+
+    if issues:
+        title = document.add_paragraph()
+        title.paragraph_format.keep_with_next = True
+        title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        set_font_style(title.add_run('表2  未完成规则及原因'), font_name='黑体', size=12)
+        skipped = document.add_table(rows=1, cols=4)
+        skipped.style = 'Table Grid'
+        skipped.autofit = False
+        for column, cm in zip(skipped.columns, (3.0, 3.9, 5.4, 3.3)):
+            column.width = Cm(cm)
+            column.cells[0].width = Cm(cm)
+        header = skipped.rows[0]
+        header._tr.get_or_add_trPr().append(OxmlElement('w:tblHeader'))
+        for cell, label in zip(header.cells, ('规则编号', '类型及名称', '未完成原因', '受影响住院号')):
+            set_font_style(cell.paragraphs[0].add_run(label), size=10.5, bold=True)
+        for issue in issues:
+            values = (
+                issue['规则编号'], issue['规则类型'] + '\n' + issue['规则名称'],
+                diagnostic_text(issue), '、'.join(issue['住院号']),
+            )
+            for cell, value in zip(skipped.add_row().cells, values):
+                set_font_style(cell.paragraphs[0].add_run(value), size=10.5)
 
     # --- (保存到内存并返回 HttpResponse 的逻辑不变) ---
     from io import BytesIO

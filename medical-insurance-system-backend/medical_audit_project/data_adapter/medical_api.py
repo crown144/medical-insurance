@@ -417,7 +417,7 @@ if __name__ == "__main__":
     
     if conn_result["success"]:
         # 测试获取患者数据
-        test_inhos_no = "ZY010000483837"  # 使用sy.py中的默认住院号
+        test_inhos_no = os.environ["TEST_INHOS_NO"]
         result = get_patient_json_data(
             inhos_no=test_inhos_no,
             modules=["诊断", "病理"]

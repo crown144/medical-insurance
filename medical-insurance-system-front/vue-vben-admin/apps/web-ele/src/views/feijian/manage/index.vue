@@ -97,6 +97,7 @@ const auditSchemaOptions = [
   { label: '重复收费', value: '重复收费' },
   { label: '超标准收费', value: '超标准收费' },
   { label: '挂床住院', value: '挂床住院' },
+  { label: '分解住院', value: '分解住院' },
 ];
 const successfulBatches = computed(() =>
   importBatches.value.filter((batch) => batch.status === 'success'),
@@ -135,7 +136,7 @@ const indicatorSaving = ref(false);
 const indicatorDialogVisible = ref(false);
 const generatedIndicators = ref<GeneratedIndicatorCandidate[]>([]);
 const indicatorTypeOptions = [
-  '超限定用药', '重复收费', '超标准收费', '过度医疗', '虚记费用', '挂床住院', '其他类型',
+  '超限定用药', '重复收费', '超标准收费', '过度医疗', '虚记费用', '挂床住院', '分解住院', '其他类型',
 ];
 
 // ==================== 工具函数 ====================

@@ -1,0 +1,3 @@
+# Additional dependency for the existing production requirements.txt.
+# Install the CPython/platform-specific wheel before an offline Docker build.
+ksycopg2==2.9.1

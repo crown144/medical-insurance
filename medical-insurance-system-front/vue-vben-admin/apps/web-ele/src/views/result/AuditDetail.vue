@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 
 import {
   ArrowLeft,
   ArrowRight,
   Document,
   Search,
-  User,
   Warning,
 } from '@element-plus/icons-vue';
-import axios from 'axios';
 import { ElButton, ElEmpty, ElIcon, ElMessage, ElTag } from 'element-plus';
 
-const API_BASE_URL = '/api';
-const PATIENT_CASE_API = '/api/cases/patient-case/';
+import { baseRequestClient } from '#/api/request';
+import { getTaskResultListApi } from '#/api/result';
+
+import RuleFeedbackDialog from './RuleFeedbackDialog.vue';
+import { useTaskAutoRefresh } from './task-auto-refresh';
+import { visitIds } from './visit-ids';
 
 interface Highlight {
   field_path: string;
@@ -23,34 +25,51 @@ interface Highlight {
 interface ViolationItem {
   id: number;
   hospitalization_id: string;
+  hospitalization_ids?: string[];
+  has_feedback_code?: boolean;
   reason: string;
   rule: {
+    id: number;
+    ruleId?: string;
+    rule_code?: string;
     description: string;
     drug_name: string;
+    drugName?: string;
     type?: string;
   };
   highlights: Highlight[];
 }
 
 const route = useRoute();
-const router = useRouter();
 
 // --- 状态 ---
 const isLoading = ref(true);
 const error = ref('');
+const violationsError = ref('');
+const recordError = ref('');
 const taskId = ref<string>('');
 const hospitalizationId = ref<string>('');
 const allViolationsInCase = ref<ViolationItem[]>([]);
 const selectedViolation = ref<null | ViolationItem>(null);
+const recordVisit = ref('');
+const recordLoading = ref(false);
+const visits = computed(() => selectedViolation.value ? visitIds(selectedViolation.value) : []);
+const feedbackOpen = ref(false);
+const calculating = ref(false);
+const calculationMessage = ref('');
+const calculationWarning = ref(false);
+let latestLoad = 0;
+let latestRecord = 0;
+let requestedRule: number | undefined;
 
 // 🆕 新增：记录上一次找到的高亮行索引，初始为 -1
 const lastFoundLine = ref(-1);
 
 // 🟢 性能优化：存纯文本行，而非大对象
 const jsonLines = shallowRef<string[]>([]);
-const medicalRecordRaw = shallowRef<any>(null);
 
 // --- 虚拟滚动配置 ---
+const listRef = ref<HTMLDivElement>();
 const scrollerRef = ref<HTMLDivElement | null>(null);
 const scrollTop = ref(0);
 const viewportHeight = ref(600); // 容器高度，改为响应式
@@ -78,6 +97,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  latestLoad++;
+  latestRecord++;
   if (resizeObserver) {
     resizeObserver.disconnect();
     resizeObserver = null;
@@ -85,9 +106,44 @@ onUnmounted(() => {
 });
 
 // --- 1. 加载数据 ---
-const loadPageData = async () => {
+async function loadRecord(id: string) {
+  const request = ++latestRecord;
+  recordVisit.value = id;
+  recordLoading.value = true;
+  recordError.value = '';
+  jsonLines.value = [];
+  lastFoundLine.value = -1;
+  scrollTop.value = 0;
+  if (scrollerRef.value) scrollerRef.value.scrollTop = 0;
+  try {
+    const { data } = await baseRequestClient.get('/cases/patient-case/', {
+      params: { task_id: taskId.value, hospitalization_id: id },
+    });
+    if (request !== latestRecord) return;
+    if (data == null) {
+      recordError.value = '暂无病历数据';
+    } else if (typeof data !== 'object') {
+      recordError.value = '病历加载失败';
+    } else {
+      jsonLines.value = JSON.stringify(data, null, 2).split('\n');
+    }
+  } catch {
+    if (request === latestRecord) recordError.value = '病历加载失败';
+  } finally {
+    if (request === latestRecord) recordLoading.value = false;
+  }
+}
+
+const loadPageData = async (preferredRule?: number) => {
+  const load = ++latestLoad;
+  latestRecord++;
   taskId.value = String(route.query.taskId || '');
   hospitalizationId.value = String(route.query.hospitalizationId || '');
+  error.value = '';
+  violationsError.value = '';
+  feedbackOpen.value = false;
+  selectedViolation.value = null;
+  allViolationsInCase.value = [];
 
   if (!taskId.value || !hospitalizationId.value) {
     error.value = '参数缺失';
@@ -96,65 +152,101 @@ const loadPageData = async () => {
   }
 
   isLoading.value = true;
-  try {
-    // 1.1 并发获取违规列表
-    const fetchViolations = async () => {
-      let all: ViolationItem[] = [];
-      let next = `${API_BASE_URL}/results/`;
-      let page = 1;
-      while (next) {
-        const params =
-          page === 1
-            ? {
-                task_id: taskId.value,
-                hospitalization_id: hospitalizationId.value,
-              }
-            : {};
-        const res = await axios.get(next, page === 1 ? { params } : {});
-        if (res.data?.results) {
-          all = all.concat(res.data.results);
-          next = res.data.next;
-        } else break;
-        page++;
+  const params = {
+    task_id: taskId.value,
+    hospitalization_id: hospitalizationId.value,
+  };
+  const fetchViolations = async () => {
+    const violations: ViolationItem[] = [];
+    let page = 1;
+    let next: null | string;
+    do {
+      const { data } = await getTaskResultListApi({ ...params, page });
+      if (!Array.isArray(data?.results)) {
+        throw new Error('违规条目响应格式异常');
       }
-      return all;
-    };
+      violations.push(...data.results);
+      // 分页链接可能指向后端的内部地址，下一页继续使用当前网关。
+      next = data.next;
+      page++;
+    } while (next);
+    return violations;
+  };
 
-    // 1.2 获取病历全文
-    const fetchRecord = () =>
-      axios.get(PATIENT_CASE_API, {
-        params: {
-          hospitalization_id: hospitalizationId.value,
-          task_id: taskId.value,
-        },
+  const [resViolations] = await Promise.allSettled([
+    fetchViolations(),
+    loadRecord(hospitalizationId.value),
+  ]);
+  if (load !== latestLoad) return;
+
+  if (resViolations.status === 'fulfilled') {
+    const violations = resViolations.value;
+    allViolationsInCase.value = violations;
+    const selected = violations.find((item) => preferredRule
+      ? item.rule?.id === preferredRule
+      : String(item.id) === route.query.resultId,
+    ) ?? violations[0];
+    if (selected) {
+      selectViolation(selected);
+      nextTick(() => {
+        const list = listRef.value;
+        const card = list?.querySelector('.violation-card.active');
+        if (list && card) {
+          const offset = card.getBoundingClientRect().top - list.getBoundingClientRect().top;
+          if (offset + card.clientHeight > list.clientHeight || offset < 0) {
+            list.scrollTop += offset - 16;
+          }
+        }
       });
-
-    const [resViolations, resRecord] = await Promise.allSettled([
-      fetchViolations(),
-      fetchRecord(),
-    ]);
-
-    allViolationsInCase.value =
-      resViolations.status === 'fulfilled' ? resViolations.value : [];
-
-    if (resRecord.status === 'fulfilled' && resRecord.value.data) {
-      const raw = resRecord.value.data;
-      medicalRecordRaw.value = Object.freeze(raw);
-      // 格式化 JSON，2空格缩进
-      const jsonStr = JSON.stringify(raw, null, 2);
-      jsonLines.value = Object.freeze(jsonStr.split('\n'));
-    } else {
-      jsonLines.value = Object.freeze([
-        `// 暂无病历数据或加载失败`,
-        `// 请检查后端服务`,
-      ]);
     }
-  } catch (error_: any) {
-    error.value = error_.message;
-  } finally {
-    isLoading.value = false;
+  } else {
+    violationsError.value = '违规条目加载失败';
   }
+  isLoading.value = false;
 };
+
+const { syncTaskState } = useTaskAutoRefresh(async () => {
+  if (!calculating.value) return false;
+  const load = latestLoad;
+  try {
+    const { data } = await baseRequestClient.get(`/tasks/${taskId.value}/`, {
+      params: { include_rules: 'false' },
+    });
+    if (load !== latestLoad) return false;
+    if (!['pending', 'running', 'completed', 'failed'].includes(data?.status)) {
+      throw new Error('缺少任务状态');
+    }
+    if (['pending', 'running'].includes(data.status)) {
+      calculationWarning.value = false;
+      const progress = data.status === 'pending' ? '任务已排队' : '正在重新计算';
+      calculationMessage.value = `${progress}，当前显示上次结果，完成后自动刷新。`;
+      return true;
+    }
+    calculating.value = false;
+    const failed = data.status === 'failed';
+    calculationWarning.value = failed || /未完成\s*[1-9]|审核部分完成/.test(data.summary || '');
+    calculationMessage.value = [
+      failed ? '重新计算失败。' : '重新计算已结束。',
+      data.summary || (failed ? '已保留原规则和原结果。' : ''),
+    ].join('');
+    await loadPageData(requestedRule);
+    return false;
+  } catch {
+    if (load !== latestLoad) return false;
+    calculationWarning.value = true;
+    calculationMessage.value = '暂时无法获取重算进度，正在重试。当前显示上次结果。';
+    return true;
+  }
+});
+
+function onQueued() {
+  feedbackOpen.value = false;
+  requestedRule = selectedViolation.value?.rule?.id;
+  calculating.value = true;
+  calculationWarning.value = false;
+  calculationMessage.value = '任务已排队，当前显示上次结果，完成后自动刷新。';
+  void syncTaskState();
+}
 
 // --- 2. 核心：虚拟滚动与智能高亮 ---
 
@@ -186,7 +278,7 @@ const linePositions = computed(() => {
   const positions: number[] = [0];
   let current = 0;
   for (let i = 0; i < jsonLines.value.length; i++) {
-    const h = getLineHeight(jsonLines.value[i]);
+    const h = getLineHeight(jsonLines.value[i]!);
     current += h;
     positions.push(current);
   }
@@ -205,7 +297,7 @@ const visibleData = computed(() => {
   let low = 0;
   while (low <= high) {
     const mid = Math.floor((low + high) / 2);
-    if (linePositions.value[mid] < scroll) {
+    if (linePositions.value[mid]! < scroll) {
       startIdx = mid;
       low = mid + 1;
     } else {
@@ -302,8 +394,8 @@ const onScroll = (e: Event) => {
 };
 
 // --- 跳转逻辑 ---
-const jumpToNextHighlight = () => {
-  if (!selectedViolation.value) return;
+const jumpToNextHighlight = (notify = true) => {
+  if (!selectedViolation.value || jsonLines.value.length === 0) return;
 
   // 1. 构造与渲染逻辑(visibleData)完全一致的搜索集合
   const targetSet = new Set<string>();
@@ -339,7 +431,7 @@ const jumpToNextHighlight = () => {
   const targets = Array.from(targetSet).filter(Boolean);
 
   if (targets.length === 0) {
-    ElMessage.info('当前条目无高亮关键词');
+    if (notify) ElMessage.info('当前条目无高亮关键词');
     return;
   }
 
@@ -361,7 +453,7 @@ const jumpToNextHighlight = () => {
         high = linePositions.value.length - 1;
       while (low <= high) {
         const mid = Math.floor((low + high) / 2);
-        if (linePositions.value[mid] <= scrollTop.value) {
+        if (linePositions.value[mid]! <= scrollTop.value) {
           // 修正：使用 <=
           currentLineIdx = mid;
           low = mid + 1;
@@ -375,7 +467,7 @@ const jumpToNextHighlight = () => {
 
   const search = (from: number, to: number) => {
     for (let i = from; i < to; i++) {
-      const line = jsonLines.value[i];
+      const line = jsonLines.value[i]!;
       if (targets.some((t) => line.includes(t))) return i;
     }
     return -1;
@@ -390,65 +482,54 @@ const jumpToNextHighlight = () => {
     // 🆕 新增：更新最后找到的行号
     lastFoundLine.value = foundIndex;
 
-    const targetTop = linePositions.value[foundIndex];
+    const targetTop = linePositions.value[foundIndex]!;
     scrollerRef.value.scrollTo({
       top: Math.max(0, targetTop - 100),
       behavior: 'smooth',
     });
 
     // 给用户一个反馈
-    ElMessage({
+    if (notify) ElMessage({
       message: `已定位到第 ${foundIndex + 1} 行`,
       type: 'success',
       duration: 1500,
       icon: Search,
     });
   } else {
-    ElMessage.warning('全文中未找到匹配的高亮文本');
+    if (notify) ElMessage.warning('全文中未找到匹配的高亮文本');
   }
 };
 
 // --- 交互 ---
-const selectViolation = (v: ViolationItem) => {
+function selectViolation(v: ViolationItem) {
   selectedViolation.value = v;
-  // 切换违规项时，重置搜索起始位置
   lastFoundLine.value = -1;
-  nextTick(() => jumpToNextHighlight());
-};
+  const id = v.hospitalization_id || hospitalizationId.value;
+  if (id !== recordVisit.value) {
+    void switchVisit(id);
+  } else {
+    nextTick(() => jumpToNextHighlight(false));
+  }
+}
+
+async function switchVisit(id: string) {
+  await loadRecord(id);
+  if (recordVisit.value === id && !recordLoading.value) {
+    nextTick(() => jumpToNextHighlight(false));
+  }
+}
 
 watch(
-  () => [route.query.taskId, route.query.hospitalizationId],
-  ([t, h]) => {
-    if (t && h) {
-      selectedViolation.value = null;
-      allViolationsInCase.value = [];
-      jsonLines.value = [];
-      loadPageData();
-    }
+  [() => route.query.taskId, () => route.query.hospitalizationId, () => route.query.resultId],
+  () => {
+    calculating.value = false;
+    calculationMessage.value = '';
+    void loadPageData();
   },
   { immediate: true },
 );
 
-watch(allViolationsInCase, (newVal) => {
-  if (newVal.length > 0 && !selectedViolation.value) {
-    selectViolation(newVal[0]);
-  }
-});
-
 const goBack = () => window.history.back();
-
-const patientSummary = computed(() => {
-  const d = medicalRecordRaw.value || {};
-  const p = d.patient || {};
-  const v = d.visit || {};
-  return {
-    name: p.name || '未知',
-    sex: p.sex || '-',
-    age: p.age || '-',
-    dept: v.department || '-',
-    total: d.charges?.total_amount_yuan || '-',
-  };
-});
 
 const formatRuleType = (t?: string) => t || '规则';
 
@@ -471,7 +552,7 @@ const getViolationName = (v: ViolationItem) => {
     } catch {}
   }
 
-  return parsedName || v.rule?.drugName || '未知项目';
+  return parsedName || v.rule?.drugName || v.rule?.drug_name || '未知项目';
 };
 </script>
 
@@ -486,7 +567,7 @@ const getViolationName = (v: ViolationItem) => {
             <div class="sub-info">
               <span class="sub-item">任务: {{ taskId }}</span>
               <span class="dot">•</span>
-              <span class="sub-item">住院号: {{ hospitalizationId }}</span>
+              <span class="sub-item">住院号: {{ recordVisit || hospitalizationId }}</span>
             </div>
           </div>
         </div>
@@ -497,28 +578,27 @@ const getViolationName = (v: ViolationItem) => {
         </div>
       </div>
 
-      <!-- <div class="patient-bar">
-        <div class="pitem">
-          <div class="k">
-            <ElIcon><User /></ElIcon> 患者信息
-          </div>
-          <div class="v user-name">
-            {{ patientSummary.name }}
-            <span class="sub-v"
-              >({{ patientSummary.sex }}/{{ patientSummary.age }})</span
-            >
-          </div>
-        </div>
-        <div class="pitem">
-          <div class="k">科室</div>
-          <div class="v">{{ patientSummary.dept }}</div>
-        </div>
-        <div class="pitem">
-          <div class="k">费用总额</div>
-          <div class="v fee">¥ {{ patientSummary.total }}</div>
-        </div>
-      </div> -->
     </div>
+
+    <div
+      v-if="calculationMessage"
+      role="status"
+      class="calculation-status"
+      :class="{ warning: calculationWarning }"
+    >
+      <span>{{ calculationMessage }}</span>
+      <ElButton v-if="calculating" size="small" @click="syncTaskState">刷新进度</ElButton>
+    </div>
+
+    <RuleFeedbackDialog
+      v-if="feedbackOpen && selectedViolation"
+      :key="selectedViolation.id"
+      :result-id="selectedViolation.id"
+      :task-id="taskId"
+      :rule-name="[selectedViolation.rule?.ruleId, selectedViolation.rule?.drug_name || getViolationName(selectedViolation)].filter(Boolean).join(' · ')"
+      @close="feedbackOpen = false"
+      @queued="onQueued"
+    />
 
     <div class="page-body" v-loading="isLoading">
       <div v-if="error" class="error-container">
@@ -530,10 +610,20 @@ const getViolationName = (v: ViolationItem) => {
           <div class="panel-header">
             <div class="panel-title">
               <ElIcon class="mr-1"><Warning /></ElIcon> 违规条目
+              <span v-if="!violationsError" class="panel-badge">
+                {{ allViolationsInCase.length }}
+              </span>
             </div>
-            <div class="panel-badge">{{ allViolationsInCase.length }}</div>
+            <ElButton
+              type="primary"
+              size="small"
+              :disabled="!selectedViolation || calculating || isLoading"
+              @click="feedbackOpen = true"
+            >
+              反馈
+            </ElButton>
           </div>
-          <div class="list-content">
+          <div ref="listRef" class="list-content">
             <div
               v-for="v in allViolationsInCase"
               :key="v.id"
@@ -551,7 +641,16 @@ const getViolationName = (v: ViolationItem) => {
                   </ElTag>
                 </div>
               </div>
-              <div class="desc-text">{{ v.rule?.description }}</div>
+              <details v-if="v.has_feedback_code" class="task-rule" @click.stop>
+                <summary>本任务已调整规则，查看执行代码</summary>
+                <pre>{{ v.rule?.rule_code }}</pre>
+              </details>
+              <div class="desc-text">
+                <span v-if="v.has_feedback_code">原规则说明：</span>{{ v.rule?.description }}
+              </div>
+              <div v-if="visitIds(v).length > 1" class="visit-summary">
+                关联住院号 {{ visitIds(v).join(' → ') }}
+              </div>
               <div class="reason-box">
                 <div class="reason-title">判定原因：</div>
                 <div class="reason-content">{{ v.reason }}</div>
@@ -568,7 +667,7 @@ const getViolationName = (v: ViolationItem) => {
             </div>
             <ElEmpty
               v-if="allViolationsInCase.length === 0"
-              description="暂无违规数据"
+              :description="violationsError || '暂无违规数据'"
             />
           </div>
         </div>
@@ -576,10 +675,8 @@ const getViolationName = (v: ViolationItem) => {
         <div class="panel preview-panel">
           <div class="panel-header">
             <div class="panel-title">
-              <ElIcon class="mr-1"><Document /></ElIcon> 原始病历全文 ({{
-                jsonLines.length
-              }}
-              行)
+              <ElIcon class="mr-1"><Document /></ElIcon> 原始病历全文
+              <span v-if="!recordError && !recordLoading">({{ jsonLines.length }} 行)</span>
             </div>
             <div class="panel-actions">
               <!-- 新增：跳转到高亮按钮 -->
@@ -587,15 +684,30 @@ const getViolationName = (v: ViolationItem) => {
                 type="primary"
                 plain
                 size="small"
-                @click="jumpToNextHighlight"
-                :disabled="!selectedViolation"
+                @click="jumpToNextHighlight()"
+                :disabled="!selectedViolation || !!recordError || recordLoading"
               >
                 跳转到高亮
               </ElButton>
             </div>
           </div>
 
-          <div class="virtual-scroller" ref="scrollerRef" @scroll="onScroll">
+          <div v-if="visits.length > 1" class="visit-switcher">
+            <span>切换病历</span>
+            <button
+              v-for="id in visits"
+              :key="id"
+              type="button"
+              :aria-pressed="recordVisit === id"
+              @click="switchVisit(id)"
+            >
+              {{ id }}
+            </button>
+          </div>
+          <ElEmpty v-if="recordError" :description="recordError">
+            <ElButton size="small" @click="switchVisit(recordVisit)">重试</ElButton>
+          </ElEmpty>
+          <div v-show="!recordError" v-loading="recordLoading" class="virtual-scroller" ref="scrollerRef" @scroll="onScroll">
             <div class="phantom" :style="{ height: `${totalHeight}px` }"></div>
             <div
               class="render-area"
@@ -639,7 +751,8 @@ const getViolationName = (v: ViolationItem) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 20px;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .title-left {
   display: flex;
@@ -659,7 +772,7 @@ const getViolationName = (v: ViolationItem) => {
   color: #303133;
 }
 .sub-info {
-  margin-left: 12px;
+  margin-top: 6px;
   font-size: 13px;
   color: #909399;
   display: flex;
@@ -676,47 +789,60 @@ const getViolationName = (v: ViolationItem) => {
   color: #dcdfe6;
 }
 
-.patient-bar {
-  background: #fcfcfc;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
-  padding: 16px 20px;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px;
-}
-.pitem {
+.calculation-status,
+.visit-switcher {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.k {
-  font-size: 12px;
-  color: #909399;
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-}
-.v {
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sub-v {
+  gap: 8px;
+  padding: 12px 20px;
   font-size: 13px;
-  color: #909399;
-  font-weight: normal;
-  margin-left: 4px;
+  background: #ecf5ff;
+  color: #225b99;
 }
-.v.fee {
-  color: #f56c6c;
-  font-family: monospace;
-  font-size: 16px;
+.calculation-status.warning {
+  background: #fdf6ec;
+  color: #88500e;
 }
-
+.visit-switcher {
+  background: #f5f7fa;
+  color: #606266;
+  border-bottom: 1px solid #ebeef5;
+}
+.visit-switcher button {
+  padding: 4px 10px;
+  background: white;
+  border: 1px solid #dcdfe6;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.visit-switcher button[aria-pressed="true"] {
+  color: #fff;
+  background: #2874cc;
+  border-color: #2874cc;
+}
+.task-rule {
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: #225b99;
+}
+.task-rule pre {
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  color: #303133;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+  background: #f9fafb;
+}
+.visit-summary {
+  color: #225b99;
+  font-size: 13px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
 .page-body {
   flex: 1;
   min-height: 0;
@@ -725,10 +851,10 @@ const getViolationName = (v: ViolationItem) => {
 }
 .grid-layout {
   display: grid;
-  grid-template-columns: 380px 1fr;
+  grid-template-columns: minmax(300px, 32%) minmax(0, 1fr);
   gap: 16px;
-  height: 100%;
-  min-height: 600px;
+  height: calc(100vh - 265px);
+  min-height: 500px;
 }
 
 .panel {
@@ -741,8 +867,9 @@ const getViolationName = (v: ViolationItem) => {
   box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.05);
 }
 .panel-header {
-  height: 50px;
-  padding: 0 20px;
+  min-height: 50px;
+  flex-wrap: wrap;
+  padding: 8px 20px;
   background: #fff;
   border-bottom: 1px solid #ebeef5;
   display: flex;
@@ -902,5 +1029,12 @@ const getViolationName = (v: ViolationItem) => {
   padding: 40px;
   text-align: center;
   color: #909399;
+}
+@media (max-width: 800px) {
+  .grid-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 300px 520px;
+    height: auto;
+  }
 }
 </style>

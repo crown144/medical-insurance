@@ -41,17 +41,10 @@ except ImportError:
 # =========================
 # OceanBase 数据库配置
 # =========================
-DB_CONFIG = {
-    "host": "10.114.96.57",
-    "port": 12881,
-    "user": "huali@tenant_xwjg",
-    "password": "H@3.14lia",
-    "database": "xwjg_yw",
-    "charset": "utf8mb4"
-}
+# 由 MedicalAPI 在初始化时传入现场源库配置。
+DB_CONFIG = {}
 
-# 默认住院号 ZY010000512354
-DEFAULT_INHOS_NO = "ZY010000483837"
+DEFAULT_INHOS_NO = os.environ.get("DEFAULT_INHOS_NO", "")
 FIXED_OUTPUT_DIR = "/home/user/病历分析结果"
 
 def delete_old_files_for_inhos_no(result_dir, inhos_no, current_file):

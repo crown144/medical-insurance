@@ -8,6 +8,15 @@ class Result(models.Model):
     task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name='results', verbose_name="所属任务")
     rule = models.ForeignKey(Rule, on_delete=models.PROTECT, verbose_name="命中规则")
     hospitalization_id = models.CharField("住院流水号", max_length=100, db_index=True)
+    previous_hospitalization_id = models.CharField("前次住院流水号", max_length=100, null=True, blank=True)
+
+    @property
+    def hospitalization_ids(self):
+        previous = self.previous_hospitalization_id
+        if previous and previous != self.hospitalization_id:
+            return [previous, self.hospitalization_id]
+        return [self.hospitalization_id]
+
     violation_item = models.TextField("违规项目快照", help_text="例如，违规药品的JSON快照", null=True, blank=True)
     reason = models.TextField("违规原因", null=True, blank=True)
     created_at = models.DateTimeField("生成时间", auto_now_add=True)  

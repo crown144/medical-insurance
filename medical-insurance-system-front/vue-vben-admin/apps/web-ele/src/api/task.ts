@@ -1,4 +1,5 @@
 import type {
+  CreateTaskParams,
   InhosSearchParams,
   InhosSearchResponse,
   TaskListParams,
@@ -21,7 +22,7 @@ enum Api {
  * 🔴 核心修复：同时返回 items 和 results，防止组件报错
  */
 export const getTaskListApi = async (params: TaskListParams) => {
-  const response = await baseRequestClient.get<any>(Api.Task, { params });
+  const response = await baseRequestClient.get<any>(Api.Task, { params: { ...params, include_rules: 'false' } });
   const data = response.data;
 
   return {
@@ -55,7 +56,7 @@ export const searchInhosApi = (params: InhosSearchParams) => {
   return requestClient.get<InhosSearchResponse>(Api.Inhos, { params });
 };
 
-export const createTaskApi = (data: any) => {
+export const createTaskApi = (data: CreateTaskParams) => {
   return baseRequestClient.post(Api.Task, data);
 };
 

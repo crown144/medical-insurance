@@ -146,6 +146,17 @@ class ExistingSchemaTests(APITransactionTestCase):
             type(ModelState.from_model(Rule).fields['is_deleted']), models.BooleanField,
         )
 
+    def test_export_checks_on_old_schema_is_read_only(self):
+        self.authenticate_business_requests()
+        self.task.rules.add(self.rule)
+        self.task.selected_schemas = [self.rule.type]
+        self.task.status = Task.Status.COMPLETED
+        self.task.save()
+        with self.compatible_queries():
+            response = self.client.get(f'/api/tasks/{self.task.pk}/rule-issues/export/')
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(b''.join(response.streaming_content).startswith(b'PK'))
+
     def test_password_login_and_business_reads_preserve_existing_accounts(self):
         before = self.account_snapshot()
         with self.compatible_queries():

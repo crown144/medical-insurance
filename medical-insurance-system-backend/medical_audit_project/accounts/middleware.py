@@ -34,6 +34,7 @@ class ApiAccessMiddleware:
             and request.method != 'OPTIONS'
         ):
             profile = get_request_profile(request)
+            request.audit_profile = profile
             if profile is None:
                 return JsonResponse({
                     'code': 401,

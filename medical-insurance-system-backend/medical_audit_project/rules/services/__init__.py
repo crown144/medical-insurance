@@ -1,3 +1,3 @@
-from .agenta_service import AgentAGenerationResult, AgentAService
+from .agenta_service import AgentAGenerationResult, AgentAService, RuleCompilationError
 
-__all__ = ['AgentAGenerationResult', 'AgentAService']
+__all__ = ['AgentAGenerationResult', 'AgentAService', 'RuleCompilationError']

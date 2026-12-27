@@ -196,7 +196,7 @@ class RuleEngine:
         matched_rules = []
         
         for rule in rules:
-            if not rule.status:
+            if not rule.status or getattr(rule, 'is_deleted', False):
                 continue
             
             # 优先使用 match_field 和 match_value

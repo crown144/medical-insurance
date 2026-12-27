@@ -88,7 +88,9 @@ def import_to_rule_library(task, rule_ids=None, select_all=False):
         rule_id = f"imp_{task.id}_{er.seq or er.id}"
         rule_type_cn = RULE_TYPE_MAP.get(er.rule_type, "其他类型")
 
-        Rule.objects.update_or_create(
+        # Extraction produces text only. Leave new entries as drafts until
+        # executable code is supplied. Never reactivate or rewrite a reviewed rule.
+        rule, created = Rule.objects.get_or_create(
             rule_id=rule_id,
             defaults={
                 "drug_name": er.constrained_object[:255],
@@ -96,10 +98,15 @@ def import_to_rule_library(task, rule_ids=None, select_all=False):
                 "type": rule_type_cn[:50],
                 "match_field": "收费项目名称",
                 "match_value": er.constrained_object[:255],
-                "status": True,
+                "status": False,
             },
         )
 
+        if not created and (rule.drug_name != er.constrained_object[:255]
+                            or rule.description != (er.constraint_value or er.constrained_object)
+                            or rule.type != rule_type_cn[:50] or rule.is_deleted):
+            skipped += 1
+            continue
         er.is_imported = True
         er.imported_rule_id = rule_id
         er.save(update_fields=["is_imported", "imported_rule_id"])

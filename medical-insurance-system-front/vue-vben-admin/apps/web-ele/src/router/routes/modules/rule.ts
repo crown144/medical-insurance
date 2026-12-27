@@ -101,6 +101,13 @@ const rule: RouteRecordRaw = {
           meta: { title: '挂床住院规则', icon: 'mdi:bed-outline' },
         },
         {
+          path: 'split-admission',
+          name: 'RuleSplitAdmission',
+          component: () => import('#/views/rule/RuleDetail.vue'),
+          props: { ruleType: '分解住院' },
+          meta: { title: '分解住院规则', icon: 'mdi:bed-outline' },
+        },
+        {
           path: 'other',
           name: 'RuleOther',
           component: () => import('#/views/rule/RuleDetail.vue'),

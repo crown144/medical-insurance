@@ -4,7 +4,13 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { CopyDocument, RefreshRight } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 
-import { generateRuleApi, getRuleList, updateRule } from '#/api/rule';
+import {
+  generateRuleApi,
+  getRuleCompileErrorMessage,
+  getRuleList,
+  updateRule,
+  validateRuleCodeApi,
+} from '#/api/rule';
 
 type RuleListItem = {
   id: number | string;
@@ -28,6 +34,7 @@ const currentPage = ref(1);
 const pageSize = ref(10);
 const selectedRuleId = ref<number | string | null>(null);
 const generatedCode = ref('');
+const compiledRuleId = ref<number | string | null>(null);
 
 const searchForm = reactive({
   keyword: '',
@@ -47,6 +54,7 @@ const canSave = computed(() => {
   return Boolean(
     selectedRule.value &&
       compiledReady.value &&
+      compiledRuleId.value === selectedRule.value.id &&
       generatedCode.value.trim() &&
       !saving.value,
   );
@@ -55,6 +63,7 @@ const canSave = computed(() => {
 const resetCompileState = () => {
   generatedCode.value = '';
   compiledReady.value = false;
+  compiledRuleId.value = null;
 };
 
 const buildCompileInput = (rule: RuleListItem) => {
@@ -95,7 +104,7 @@ const fetchData = async () => {
     }
 
     const stillSelected = list.value.find((item) => item.id === selectedRuleId.value);
-    selectedRuleId.value = stillSelected?.id ?? list.value[0].id;
+    selectedRuleId.value = stillSelected?.id ?? list.value[0]?.id ?? null;
     resetCompileState();
   } catch (error) {
     console.error(error);
@@ -132,20 +141,25 @@ const handleCompile = async () => {
   }
 
   compiling.value = true;
+  const ruleId = selectedRule.value.id;
+  const compileInput = buildCompileInput(selectedRule.value);
   resetCompileState();
   try {
-    const result = await generateRuleApi(buildCompileInput(selectedRule.value));
+    const result = await generateRuleApi(compileInput);
+    // The user may have selected another rule while the model was working.
+    if (selectedRule.value?.id !== ruleId) return;
     const nextCode = result?.generated_code || '';
     if (!nextCode.trim()) {
       ElMessage.error('编译结果为空');
       return;
     }
     generatedCode.value = nextCode;
+    compiledRuleId.value = ruleId;
     compiledReady.value = true;
     ElMessage.success('规则编译成功');
   } catch (error) {
     console.error(error);
-    ElMessage.error('规则编译失败');
+    ElMessage.error(getRuleCompileErrorMessage(error));
   } finally {
     compiling.value = false;
   }
@@ -173,11 +187,17 @@ const handleTest = async () => {
 
   testing.value = true;
   try {
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    await ElMessageBox.alert('测试通过', '执行测试结果', {
+    const validation = await validateRuleCodeApi(generatedCode.value);
+    if (validation?.valid !== true) {
+      ElMessage.error(validation?.errors?.join('；') || '规则代码未通过校验');
+      return;
+    }
+    await ElMessageBox.alert('规则代码校验通过。尚未使用病例执行规则。', '代码校验结果', {
       confirmButtonText: '确定',
       type: 'success',
     });
+  } catch (error) {
+    ElMessage.error(getRuleCompileErrorMessage(error, '规则代码校验失败'));
   } finally {
     testing.value = false;
   }
@@ -188,7 +208,7 @@ const handleSave = async () => {
     ElMessage.warning('请先选择规则');
     return;
   }
-  if (!compiledReady.value || !generatedCode.value.trim()) {
+  if (!compiledReady.value || compiledRuleId.value !== selectedRule.value.id || !generatedCode.value.trim()) {
     ElMessage.warning('请先完成编译');
     return;
   }
@@ -332,7 +352,7 @@ onMounted(fetchData);
               复制代码
             </el-button>
             <el-button :disabled="!generatedCode.trim()" :loading="testing" @click="handleTest">
-              执行测试
+              校验代码
             </el-button>
             <el-button type="success" :disabled="!canSave" :loading="saving" @click="handleSave">
               确认写入规则库

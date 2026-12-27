@@ -1,0 +1,23 @@
+# Optional cutover overlay, applied to the EXISTING production Compose file.
+# Use only after target business acceptance and final data synchronization.
+services:
+  backend:
+    image: yibao:kingbase-test
+    entrypoint: []
+    environment: &kingbase_environment
+      DJANGO_SETTINGS_MODULE: kingbase_settings
+      PYTHONPATH: /app:/opt/yibao-kingbase
+      KB_BASE_SETTINGS: deploy_settings
+      KB_NAME: ${KB_NAME:?Set the accepted target database}
+      KB_HOST: ${KB_HOST:?Set a host reachable from both containers}
+      KB_PORT: ${KB_PORT:-55432}
+      KB_USER: ${KB_USER:?Set the target database user}
+      KB_PASSWORD: ${KB_PASSWORD:?Provide the target database password}
+    volumes:
+      - ${YIBAO_KINGBASE_TOOLS_DIR:?Run dc from this release}:/opt/yibao-kingbase:ro
+  celery:
+    image: yibao:kingbase-test
+    entrypoint: []
+    environment: *kingbase_environment
+    volumes:
+      - ${YIBAO_KINGBASE_TOOLS_DIR:?Run dc from this release}:/opt/yibao-kingbase:ro

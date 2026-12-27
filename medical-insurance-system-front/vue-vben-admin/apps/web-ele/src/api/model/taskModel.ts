@@ -8,12 +8,16 @@ export enum TaskStatus {
   RUNNING = 'running',
 }
 
+export type TaskDataSource = 'hainan_emr' | 'legacy';
+
 export interface TaskItem {
   id: number;
   name: string;
   status: TaskStatus;
   hospitalization_ids: string[];
   mdc_org_cd?: string;
+  data_source?: TaskDataSource;
+  dss_nm?: string;
   summary: null | string;
   self_reflection?: string;
   created_at: string;
@@ -49,9 +53,12 @@ export interface RuleListParams {
   search?: string;
   type__in?: string;
   paginate?: string;
+  view?: 'selector';
 }
 
 export interface InhosSearchParams {
+  data_source?: TaskDataSource;
+  dss_nm?: string;
   start_date?: string;
   end_date?: string;
   drug_name?: string;
@@ -60,7 +67,7 @@ export interface InhosSearchParams {
 
 export interface InhosSearchResponse {
   count: number;
-  filter_type?: 'date_and_drug' | 'date_only' | 'drug_only';
+  filter_type?: 'date_and_drug' | 'date_only' | 'drug_only' | 'hainan_emr';
   inhos_numbers: string[];
   limit: number;
   success: boolean;
@@ -73,6 +80,8 @@ export interface CreateTaskParams {
   name: string;
   hospitalization_ids: string[];
   mdc_org_cd: string;
+  data_source?: TaskDataSource;
+  dss_nm?: string;
   rule_ids: number[];
   selectedSchemas: string[];
   repeatChargingChildCodes?: string[];

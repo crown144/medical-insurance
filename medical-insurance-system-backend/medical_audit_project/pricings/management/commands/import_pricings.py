@@ -2,7 +2,7 @@
 import pandas as pd
 from django.core.management.base import BaseCommand
 from pricings.models import StandardChargeItem
-from django.db import transaction
+from django.db import connection, transaction
 import numpy as np # 导入 numpy 来处理 NaN
 
 class Command(BaseCommand):
@@ -59,7 +59,15 @@ class Command(BaseCommand):
                 self.stdout.write('--> 正在清空旧的价目表数据...')
                 StandardChargeItem.objects.all().delete()
                 self.stdout.write(f'--> 准备分批次导入 {len(items_to_create)} 条新记录...')
-                StandardChargeItem.objects.bulk_create(items_to_create, batch_size=1000, ignore_conflicts=True)
+                if connection.features.supports_ignore_conflicts:
+                    StandardChargeItem.objects.bulk_create(items_to_create, batch_size=1000, ignore_conflicts=True)
+                else:
+                    # The table was just cleared in this transaction. Preserve
+                    # the first row for repeated primary keys without ON CONFLICT.
+                    unique_items = {}
+                    for item in items_to_create:
+                        unique_items.setdefault(item.pk, item)
+                    StandardChargeItem.objects.bulk_create(list(unique_items.values()), batch_size=1000)
 
             self.stdout.write(self.style.SUCCESS(f'--- 标准价目表导入成功！共处理 {len(items_to_create)} 条记录。 ---'))
             

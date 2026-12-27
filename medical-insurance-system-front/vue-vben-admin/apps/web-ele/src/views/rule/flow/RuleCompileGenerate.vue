@@ -12,7 +12,7 @@ import { ElMessage } from 'element-plus';
 import { storeToRefs } from 'pinia';
 
 // 确保路径正确指向您的 store 文件
-import { generateRuleApi } from '../../../api/rule';
+import { generateRuleApi, getRuleCompileErrorMessage } from '../../../api/rule';
 import { useRuleFlowStore } from '../../../store/modules/ruleFlow';
 
 const router = useRouter();
@@ -42,86 +42,48 @@ const currentDetail = ref<any>(null);
 
 // 1. 单条编译
 const handleCompile = async () => {
+  if (isCompiling.value) return;
+  const ruleText = flowStore.ruleText.trim();
+  if (!ruleText) {
+    ElMessage.warning('请输入规则描述');
+    return;
+  }
   isCompiling.value = true;
   compileProgress.value = 0;
   executionCode.value = '';
-  loadingText.value = '正在解析规则结构...';
-
-  // 1. 模拟进度条 (1-5s)
-  const duration = 1000 + Math.random() * 4000; // 1000ms - 5000ms
-  const interval = 100;
-  const steps = duration / interval;
-  const increment = 100 / steps;
+  flowStore.artifacts = null;
+  flowStore.runResult = null;
+  loadingText.value = '正在编译规则...';
 
   const timer = setInterval(() => {
-    if (compileProgress.value < 90) {
-      compileProgress.value = Math.min(90, compileProgress.value + increment);
-    }
-  }, interval);
+    compileProgress.value = Math.min(90, compileProgress.value + 1);
+  }, 500);
 
   try {
-    // 等待随机时间
-    await new Promise((resolve) => setTimeout(resolve, duration));
-    clearInterval(timer);
-    compileProgress.value = 100;
-    loadingText.value = '编译完成，正在获取执行函数...';
-
-    // 2. 调用后端 API
-    // 使用规则输入内容匹配 description
-    const generated = await generateRuleApi(flowStore.ruleText.trim());
-    const response = {
-      data: {
-        results: [
-          {
-            rule_code: generated?.generated_code || '# 后端未返回 generated_code',
-            generated,
-          },
-        ],
-      },
+    const generated = await generateRuleApi(ruleText);
+    executionCode.value = generated.generated_code;
+    flowStore.artifacts = {
+      generated_code: generated.generated_code,
+      logic_tree: generated.rule_snapshot?.logic_tree || generated.rule_snapshot || {},
+      atom_list: generated.rule_snapshot?.atom_list || [],
+      finish_reason: generated.finish_reason,
+      raw_output: generated.raw_output,
+      rule_snapshot: generated.rule_snapshot || {},
+      rule_text: generated.rule_text || ruleText,
+      runtime_label: generated.runtime_label,
+      runtime_mode: generated.runtime_mode,
+      system_prompt: generated.system_prompt,
+      tool_schema: generated.tool_schema,
+      validation: generated.validation,
     };
-
-    if (
-      response.data &&
-      response.data.results &&
-      response.data.results.length > 0
-    ) {
-      const result = response.data.results[0];
-      const generatedResult = result?.generated;
-      // 匹配成功，展示 rule_code
-      executionCode.value = result?.rule_code || '# 规则代码为空';
-      // 🟢 修复：同步更新 Store 状态，确保下一步可以通行
-      flowStore.artifacts = {
-        generated_code: executionCode.value,
-        logic_tree:
-          generatedResult?.rule_snapshot?.logic_tree ||
-          generatedResult?.rule_snapshot ||
-          {},
-        atom_list:
-          generatedResult?.rule_snapshot?.atom_list || [],
-        finish_reason: generatedResult?.finish_reason,
-        raw_output: generatedResult?.raw_output,
-        rule_snapshot: generatedResult?.rule_snapshot || {},
-        rule_text:
-          generatedResult?.rule_text ||
-          flowStore.ruleText.trim(),
-        runtime_label: generatedResult?.runtime_label,
-        runtime_mode: generatedResult?.runtime_mode,
-        system_prompt: generatedResult?.system_prompt,
-        tool_schema: generatedResult?.tool_schema,
-        validation: generatedResult?.validation,
-      };
-      ElMessage.success('编译生成成功');
-    } else {
-      executionCode.value =
-        '# 未找到匹配的规则，请确保规则描述与数据库一致。\n# 输入内容: ' +
-        flowStore.ruleText;
-      ElMessage.warning('未找到匹配的规则');
-    }
-  } catch (error: any) {
-    console.error(error);
-    executionCode.value = '# 获取失败: ' + (error.message || '网络错误');
-    ElMessage.error('请求失败');
+    compileProgress.value = 100;
+    loadingText.value = '编译完成';
+    ElMessage.success('编译生成成功');
+  } catch (error) {
+    loadingText.value = '编译失败';
+    ElMessage.error(getRuleCompileErrorMessage(error));
   } finally {
+    clearInterval(timer);
     isCompiling.value = false;
   }
 };

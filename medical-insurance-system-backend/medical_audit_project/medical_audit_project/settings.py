@@ -36,6 +36,7 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get('DJANGO_ALLOWED_HOSTS',
 INSTALLED_APPS = [
     'rules',
     'pricings',
+    'knowledge',
     'tasks',
     'results',
     'accounts',
@@ -117,11 +118,13 @@ DATABASES = {
 
 SOURCE_MDC_ORG_CD = os.environ.get('SOURCE_MDC_ORG_CD', '')
 SOURCE_MDC_ORG_NAME = os.environ.get('SOURCE_MDC_ORG_NAME', '')
+HAINAN_EMR_DATABASE_URL = os.environ.get('HAINAN_EMR_DATABASE_URL', '')
 MEDICAL_AUDIT_SYSTEM_CODE = os.environ.get('MEDICAL_AUDIT_SYSTEM_CODE', 'YIBAO')
 MEDICAL_AUDIT_EVIDENCE_VERSION = os.environ.get('MEDICAL_AUDIT_EVIDENCE_VERSION', 'v20260710')
 MEDICAL_AUDIT_AUTH_TOKEN_MAX_AGE = int(os.environ.get('MEDICAL_AUDIT_AUTH_TOKEN_MAX_AGE', str(60 * 60 * 12)))
 # Deployments with the existing schema must opt into schema upgrades explicitly.
 LEGACY_DATABASE_COMPATIBILITY = os.environ.get('LEGACY_DATABASE_COMPATIBILITY', 'true').strip().lower() in {'1', 'true', 'yes', 'on'}
+RULE_SOFT_DELETE_ENABLED = os.environ.get('RULE_SOFT_DELETE_ENABLED', 'false').strip().lower() in {'1', 'true', 'yes', 'on'}
 PORTAL_AUTH_MODE = os.environ.get(
     'PORTAL_AUTH_MODE', 'existing' if LEGACY_DATABASE_COMPATIBILITY else 'synced',
 ).strip().lower()

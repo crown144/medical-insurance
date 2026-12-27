@@ -63,3 +63,40 @@ class ReportGenerator:
         report += "=" * 50 + "\n"
         
         return report
+
+
+
+def report_issues(task, hospitalization_id=None):
+    from engine.rule_locations import issues_with_locations
+    rows = []
+    for issue in issues_with_locations(task):
+        visits = issue['hospitalization_ids']
+        if hospitalization_id is not None:
+            if hospitalization_id not in visits:
+                continue
+            visits = [hospitalization_id]
+        rows.append({
+            '规则编号': issue['rule_id'], '规则类型': issue['type'],
+            '规则名称': issue['name'], '未完成原因': issue['reason'], '住院号': visits,
+            **({'代码定位': issue['diagnostic']} if issue.get('diagnostic') else {}),
+        })
+    return rows
+
+
+def report_json(violations, issues):
+    # Preserve the existing list format for reports with complete coverage.
+    if not issues:
+        return violations
+    return {'违规明细': violations, '未完成规则': issues}
+
+
+def report_text(content, issues):
+    from engine.rule_locations import diagnostic_text
+    if not issues:
+        return content
+    lines = [content, '', '未完成规则（以下审核未得出结论）']
+    for issue in issues:
+        lines.append(f"{issue['规则编号']}  {issue['规则类型']}  {issue['规则名称']}")
+        lines.append(f"住院号  {'、'.join(issue['住院号'])}")
+        lines.append(diagnostic_text(issue))
+    return '\n'.join(lines)

@@ -7,6 +7,7 @@ import { ElMessage } from 'element-plus';
 
 // 引入 API
 import { getTaskResultListApi } from '../../api/result';
+import { visitIds } from './visit-ids';
 
 const router = useRouter();
 
@@ -34,7 +35,8 @@ const fetchTableData = async () => {
       page: currentPage.value,
       page_size: pageSize.value,
       // 灵活构造查询参数
-      task: searchForm.taskId || undefined,
+      task_id: searchForm.taskId || undefined,
+      view: 'summary',
       hospitalization_id__icontains: searchForm.keyword || undefined,
       rule__drug_name__icontains: searchForm.ruleName || undefined,
       // 日期过滤：假设后端支持 year/month，或者 start/end
@@ -43,7 +45,6 @@ const fetchTableData = async () => {
 
     const res = await getTaskResultListApi(params);
     const data = res.data;
-    console.log('API Response Results (First Item):', data.results?.[0]); // 🟢 Debug Log
 
     total.value = data.count || 0;
 
@@ -103,6 +104,7 @@ const fetchTableData = async () => {
         // 🟢 修复：确保 taskId 不为 "undefined" 或 "null" 字符串
         taskId: taskId && taskId !== 'undefined' && taskId !== 'null' ? taskId : '#', // 关联任务ID
         hosNo: item.hospitalization_id,
+        visits: visitIds(item),
         patientName: '未知', // 数据源暂无
         dept: '-', // 数据源暂无
         doctor: '-', // 数据源暂无
@@ -254,7 +256,11 @@ onMounted(() => {
           style="width: 100%"
           class="custom-table"
         >
-          <el-table-column prop="hosNo" label="住院号" width="160" fixed />
+          <el-table-column prop="hosNo" label="住院号" width="160" fixed>
+            <template #default="{ row }">
+              <div v-for="visit in row.visits" :key="visit">{{ visit }}</div>
+            </template>
+          </el-table-column>
 
           <el-table-column label="来源任务" width="120" align="center">
             <template #default="{ row }">
@@ -338,7 +344,7 @@ onMounted(() => {
             layout="total, sizes, prev, pager, next, jumper"
             :total="total"
             :page-sizes="[10, 20, 50]"
-            @size-change="handlePageChange"
+            @size-change="handlePageChange(1)"
             @current-change="handlePageChange"
           />
         </div>

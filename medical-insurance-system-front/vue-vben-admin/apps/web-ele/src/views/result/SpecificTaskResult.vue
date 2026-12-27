@@ -18,7 +18,9 @@ import {
   downloadTaskResultCasesApi,
   getTaskResultListApi,
 } from '../../api/result';
-import { executeTaskApi } from '../../api/task';
+import { visitIds } from './visit-ids';
+import { downloadTaskReportApi, executeTaskApi } from '../../api/task';
+import CaseIssuesButton from '../../components/CaseIssuesButton.vue';
 import { useTaskAutoRefresh } from './task-auto-refresh';
 
 const route = useRoute();
@@ -36,6 +38,14 @@ const isDownloadingCases = ref(false);
 const isRecalculating = ref(false);
 const taskStatus = ref('');
 const taskReflection = ref('');
+const taskSummary = ref('');
+const hospitalQuery = ref('');
+const partial = computed(
+  () => taskStatus.value === 'completed' && /未完成\s*[1-9][\d,]*\s*次|审核部分完成/.test(
+    taskSummary.value + taskReflection.value,
+  ),
+);
+const downloadingReport = ref(false);
 const lastSyncedAt = ref('');
 const expandedPanels = ref(['reflection']);
 const tableData = ref<any[]>([]);
@@ -54,10 +64,14 @@ const filterForm = reactive({
 const fetchTaskInfo = async () => {
   if (!taskId.value) return;
   try {
-    const res = await baseRequestClient.get<any>(`/tasks/${taskId.value}/`);
+    const res = await baseRequestClient.get<any>(`/tasks/${taskId.value}/`, {
+      params: { include_rules: 'false' },
+    });
     taskName.value = res.data.name;
     taskStatus.value = res.data.status || '';
-    taskReflection.value = res.data.self_reflection || '';
+    taskSummary.value = res.data.summary || '';
+    taskReflection.value = res.data.self_reflection ||
+      (taskStatus.value === 'failed' ? res.data.summary || '任务执行失败。' : '');
     lastSyncedAt.value = new Date().toLocaleString();
     return taskStatus.value;
   } catch (error) {
@@ -75,10 +89,11 @@ const fetchTableData = async () => {
     const params: any = {
       // 🔴 关键修改：后端要 'task_id'，前端就传 'task_id'
       task_id: taskId.value,
+      view: 'summary',
 
       page: currentPage.value,
       page_size: pageSize.value,
-      hospitalization_id__icontains: filterForm.hosId || undefined,
+      hospitalization_id__icontains: hospitalQuery.value || undefined,
     };
 
     const res = await getTaskResultListApi(params);
@@ -129,6 +144,7 @@ const fetchTableData = async () => {
       return {
         id: item.id,
         hosNo: item.hospitalization_id,
+        visits: visitIds(item),
         // 违规项目
         itemName: finalItemName,
         // 违规类型
@@ -163,6 +179,7 @@ const { isAutoRefreshing, syncTaskState } = useTaskAutoRefresh(async () => {
 });
 
 const handleSearch = () => {
+  hospitalQuery.value = filterForm.hosId.trim();
   currentPage.value = 1;
   fetchTableData();
 };
@@ -223,6 +240,23 @@ const downloadResultCases = async () => {
     isDownloadingCases.value = false;
   }
 };
+
+async function downloadReport() {
+  try {
+    const { value } = await ElMessageBox.prompt('请输入报告期数（例如 3）', '下载整份任务报告', {
+      confirmButtonText: '下载',
+      cancelButtonText: '取消',
+      inputPattern: /^\d+$/,
+      inputErrorMessage: '期数必须为数字',
+    });
+    downloadingReport.value = true;
+    await downloadTaskReportApi(Number(taskId.value), value);
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error('任务报告下载失败，请稍后重试');
+  } finally {
+    downloadingReport.value = false;
+  }
+}
 
 const requestModelRecalculation = async () => {
   if (!taskId.value || isRecalculating.value) return;
@@ -328,8 +362,8 @@ const requestModelRecalculation = async () => {
               <span v-if="lastSyncedAt">，最近同步：{{ lastSyncedAt }}</span>
             </div>
           </div>
-          <el-tag :type="taskStatus === 'completed' ? 'success' : 'warning'" effect="plain">
-            {{ taskStatus || '未同步' }}
+          <el-tag :type="taskStatus === 'completed' && !partial ? 'success' : 'warning'" effect="plain">
+            {{ partial ? '审核部分完成' : taskStatus || '未同步' }}
           </el-tag>
         </div>
         <div class="interaction-actions">
@@ -340,6 +374,11 @@ const requestModelRecalculation = async () => {
           >
             刷新结果
           </el-button>
+          <CaseIssuesButton
+            v-if="['completed', 'failed'].includes(taskStatus)"
+            :task-id="taskId"
+            :task-name="taskName"
+          />
           <el-button
             class="recalculate-action"
             :loading="isRecalculating"
@@ -347,6 +386,14 @@ const requestModelRecalculation = async () => {
             @click="requestModelRecalculation"
           >
             重新计算当前指标
+          </el-button>
+          <el-button
+            v-if="['completed', 'failed'].includes(taskStatus)"
+            :loading="downloadingReport"
+            :icon="Download"
+            @click="downloadReport"
+          >
+            下载完整报告 Word
           </el-button>
           <span v-if="isAutoRefreshing" class="interaction-hint">自动刷新中</span>
         </div>
@@ -371,15 +418,21 @@ const requestModelRecalculation = async () => {
       </el-collapse>
 
       <div class="table-card">
+        <h3 v-if="partial" class="interaction-title">违规线索</h3>
         <el-table
           :data="tableData"
+          :empty-text="partial ? '当前查询无违规线索。点击上方“病例问题”查看未完成原因。' : '暂无数据'"
           v-loading="isLoading"
           border
           stripe
           style="width: 100%"
         >
           <el-table-column type="index" width="50" align="center" label="#" />
-          <el-table-column prop="hosNo" label="住院号" width="180" />
+          <el-table-column prop="hosNo" label="住院号" width="180">
+            <template #default="{ row }">
+              <div v-for="visit in row.visits" :key="visit">{{ visit }}</div>
+            </template>
+          </el-table-column>
           <el-table-column
             prop="itemName"
             label="违规项目/药品"
@@ -440,6 +493,7 @@ const requestModelRecalculation = async () => {
           />
         </div>
       </div>
+
     </div>
   </div>
 </template>

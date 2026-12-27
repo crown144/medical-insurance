@@ -1,17 +1,28 @@
 from __future__ import annotations
 
 import ast
+import ipaddress
 import os
 import re
+import textwrap
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
 from django.conf import settings
-from openai import OpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 
 TEMP_DISABLE_LLM_ENV = 'AGENTA_DISABLE_LLM_TEST'
+
+
+class RuleCompilationError(ValueError):
+    """An expected compilation failure safe to return to the caller."""
+
+    def __init__(self, message: str, status_code: int = 422, result=None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.result = result
 
 
 @dataclass
@@ -27,7 +38,7 @@ class AgentAGenerationResult:
 
 
 class AgentAService:
-    """系统内自包含的规则编译服务，默认调用阿里云百炼 Qwen3.5。"""
+    """Compile rules with the model configured for this deployment."""
 
     @classmethod
     def _llm_config(cls) -> dict[str, Any]:
@@ -36,13 +47,13 @@ class AgentAService:
                 getattr(
                     settings,
                     'RULE_COMPILE_LLM_BASE_URL',
-                    'https://dashscope.aliyuncs.com/compatible-mode/v1',
+                    'http://127.0.0.1:9234/v1',
                 ),
             ),
             'model': getattr(
                 settings,
                 'RULE_COMPILE_LLM_MODEL',
-                'qwen3.5-35b-a3b',
+                'qwen',
             ),
             'api_key': getattr(settings, 'RULE_COMPILE_LLM_API_KEY', '') or '',
             'max_tokens': int(
@@ -70,11 +81,25 @@ class AgentAService:
         config = cls._llm_config()
         api_key = config['api_key']
         if not api_key:
-            raise ValueError('未配置 RULE_COMPILE_LLM_API_KEY，请先在 settings 或环境变量中配置规则编译模型 API Key')
+            host = urlparse(config['base_url']).hostname or ''
+            try:
+                address = ipaddress.ip_address(host)
+                local = address.is_private or address.is_loopback
+            except ValueError:
+                local = host.lower() == 'localhost'
+            if not local:
+                raise RuleCompilationError('未配置 RULE_COMPILE_LLM_API_KEY，请配置模型服务的 API Key。', 400)
+            # OpenAI-compatible local inference servers may not require auth,
+            # but the SDK still requires a non-empty api_key argument.
+            api_key = 'EMPTY'
+        parsed = urlparse(config['base_url'])
+        if parsed.scheme not in {'http', 'https'} or not parsed.netloc or not config['model']:
+            raise RuleCompilationError('规则编译模型地址或名称无效，请检查 RULE_COMPILE_LLM_BASE_URL / MODEL。', 400)
         client = OpenAI(
             api_key=api_key,
             base_url=config['base_url'],
             timeout=config['timeout'],
+            max_retries=0,
         )
         return client, config['model']
 
@@ -129,6 +154,8 @@ class AgentAService:
 
 ## 数据结构
 {json_data_schema()}
+检查项目和检验项目分别位于检查报告、检验报告数组内。药品名称不能推定为药品通用名。
+缺失或 xxx 不作为有效值。医嘱号与收费 ORDER_NO 不能按尾号、顺序或名称强行关联。
 
 ## 可用工具函数
 只能使用以下工具函数，不要 import 任何模块，不要调用未列出的函数：
@@ -176,6 +203,36 @@ class AgentAService:
         return system_prompt, user_prompt
 
     @classmethod
+    def _request_choice(cls, client, model, system_prompt, user_prompt, *, timeout=None):
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {'role': 'system', 'content': system_prompt},
+                    {'role': 'user', 'content': user_prompt},
+                ],
+                temperature=0,
+                timeout=timeout if timeout is not None else cls._llm_config()['timeout'],
+                max_tokens=cls._llm_config()['max_tokens'],
+            )
+        except APITimeoutError as exc:
+            raise RuleCompilationError('规则编译超时，模型未及时返回；请检查模型负载及 RULE_COMPILE_LLM_TIMEOUT。', 504) from exc
+        except APIConnectionError as exc:
+            raise RuleCompilationError('无法连接规则编译模型，请检查 RULE_COMPILE_LLM_BASE_URL 和容器网络；离线服务器需要可达的内部模型地址。', 503) from exc
+        except APIStatusError as exc:
+            if exc.status_code in {401, 403}:
+                message = '规则编译模型认证失败，请检查 RULE_COMPILE_LLM_API_KEY。'
+            elif exc.status_code == 404:
+                message = '规则编译模型地址或模型名称不匹配，请检查 RULE_COMPILE_LLM_BASE_URL / MODEL。'
+            else:
+                message = f'规则编译模型返回错误（HTTP {exc.status_code}），请检查模型服务日志。'
+            raise RuleCompilationError(message, 502) from exc
+
+        if not response.choices:
+            raise RuleCompilationError('规则编译模型未返回候选代码，请检查模型响应。', 502)
+        return response.choices[0]
+
+    @classmethod
     def build(cls, rule_text: str) -> AgentAGenerationResult:
         tools = cls._infer_tools(rule_text)
         if cls.is_temp_llm_disabled():
@@ -203,20 +260,16 @@ class AgentAService:
         client, model = cls._create_client()
         system_prompt, user_prompt = cls._build_prompt(rule_text, tools)
 
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {'role': 'system', 'content': system_prompt},
-                {'role': 'user', 'content': user_prompt},
-            ],
-            temperature=0,
-            max_tokens=cls._llm_config()['max_tokens'],
-        )
-
-        choice = response.choices[0]
+        choice = cls._request_choice(client, model, system_prompt, user_prompt)
         raw_output = choice.message.content or ''
         generated_code = cls._clean_code(raw_output)
         validation = cls.validate_code(generated_code)
+        if choice.finish_reason == 'length':
+            validation = {'valid': False, 'errors': ['模型输出达到长度上限，代码可能被截断；请精简规则或调整 RULE_COMPILE_LLM_MAX_TOKENS。']}
+        if not validation['valid']:
+            raise RuleCompilationError('生成的执行代码校验未通过：' + '; '.join(validation['errors']), 422,
+                                       {'generated_code': generated_code, 'validation': validation,
+                                        'finish_reason': choice.finish_reason})
         snapshot = cls._rule_snapshot(rule_text, generated_code)
         snapshot['runtime_mode'] = 'llm'
         snapshot['runtime_label'] = '大模型生成'
@@ -255,44 +308,29 @@ class AgentAService:
 
     @staticmethod
     def _extract_valid_execute_rule(text: str) -> str:
-        start = text.find('def execute_rule')
-        if start == -1:
+        start = re.search(r'(?m)^[ \t]*def execute_rule\b', text)
+        if start is None:
             return ''
-
-        candidate = text[start:].strip()
-        lines = [
-            line.rstrip()
-            for line in candidate.splitlines()
-            if not line.strip().startswith('```')
-        ]
-
-        for end in range(len(lines), 0, -1):
-            code = '\n'.join(lines[:end]).strip()
-            if not code:
-                continue
-            try:
-                tree = ast.parse(code)
-            except SyntaxError:
-                continue
-            has_execute = any(
-                isinstance(node, ast.FunctionDef) and node.name == 'execute_rule'
-                for node in tree.body
-            )
-            if has_execute and AgentAService._has_submit_result_return(tree):
-                return code
-
-        return ''
+        candidate = textwrap.dedent(text[start.start():]).strip()
+        # Never remove invalid trailing lines from the function: doing so can
+        # silently discard its actual checks and leave only an early return.
+        return candidate if AgentAService.validate_code(candidate)['valid'] else ''
 
     @staticmethod
     def _has_submit_result_return(tree: ast.AST) -> bool:
         for node in tree.body:
             if not isinstance(node, ast.FunctionDef) or node.name != 'execute_rule':
                 continue
-            for child in ast.walk(node):
+            pending = list(node.body)
+            while pending:
+                child = pending.pop()
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                    continue
+                pending.extend(ast.iter_child_nodes(child))
                 if not isinstance(child, ast.Return):
                     continue
                 value = child.value
-                if isinstance(value, ast.Call) and _call_name(value.func) == 'submit_result':
+                if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == 'submit_result':
                     return True
         return False
 
@@ -334,17 +372,21 @@ class AgentAService:
     def validate_code(rule_code: str) -> dict[str, Any]:
         try:
             tree = ast.parse(rule_code)
-            has_execute = any(
-                isinstance(node, ast.FunctionDef) and node.name == 'execute_rule'
-                for node in tree.body
-            )
+            # ast.parse alone accepts return/break outside their legal scopes.
+            compile(tree, '<generated-rule>', 'exec')
+            functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'execute_rule']
+            has_execute = len(functions) == 1
             has_submit_result_return = AgentAService._has_submit_result_return(tree)
             errors = []
             if not has_execute:
                 errors.append('missing execute_rule function')
+            elif (len(functions[0].args.posonlyargs + functions[0].args.args) != 1
+                  or functions[0].args.vararg or functions[0].args.kwarg
+                  or any(default is None for default in functions[0].args.kw_defaults)):
+                errors.append('execute_rule must accept one context argument: def execute_rule(ctx)')
             if has_execute and not has_submit_result_return:
                 errors.append('missing return submit_result(...)')
-            return {'valid': has_execute and has_submit_result_return, 'errors': errors}
+            return {'valid': not errors, 'errors': errors}
         except SyntaxError as exc:
             return {'valid': False, 'errors': [str(exc)]}
 
@@ -359,6 +401,10 @@ class AgentAService:
 
 def _tool_schema_text(tools: list[str]) -> str:
     schemas = {
+        'imported_drug_evidence': '''
+def imported_drug_evidence(ctx, rule_id):
+    """仅在原代码已使用时保留。按原导入规则核对证据，未用药返回空字典，证据不足报告未完成。"""
+'''.strip(),
         'get_val': '''
 def get_val(source, path: str, default=None):
     """
@@ -675,10 +721,19 @@ def json_data_schema() -> str:
       "状态": "xxx"
     }
   ],
+  "检查报告": [
+    {"检查项目": "xxx", "检查时间": "xxx", "检查结论": "xxx", "报告时间": "xxx"}
+  ],
+  "检验报告": [
+    {"检验项目": "xxx", "院内检验子项目名称": "xxx", "检测值": "xxx", "单位": "xxx",
+     "正常值上限": "xxx", "检验结果": "xxx", "检验时间": "xxx"}
+  ],
   "用药信息": [
     {
       "药品通用名": "xxx",
       "药品名称": "xxx",
+      "药品名": "xxx",
+      "药品国家编码": "xxx",
       "药品编码": "xxx",
       "医嘱开始时间": "xxx",
       "医嘱结束时间": "xxx",

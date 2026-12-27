@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { SqlExecutionRecord, SqlRule } from '#/api/sqlAnalysis';
 
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 
 import { Delete, Download, Refresh, VideoPlay, View } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -33,6 +33,7 @@ const form = reactive({
   startDate: '',
   endDate: '',
 });
+const selectedRule = computed(() => ruleOptions.value.find(({ id }) => id === form.sqlRuleId));
 
 const fetchRuleOptions = async () => {
   const result = await getSqlRules({ page: 1, pageSize: 500 });
@@ -209,6 +210,13 @@ onMounted(async () => {
         </el-button>
         <el-button :icon="Refresh" @click="fetchHistory">刷新历史</el-button>
       </div>
+      <el-alert
+        v-if="selectedRule?.remark"
+        :closable="false"
+        :title="selectedRule.remark"
+        class="mt-3"
+        type="info"
+      />
     </section>
 
     <section v-if="latestRecord" class="panel">

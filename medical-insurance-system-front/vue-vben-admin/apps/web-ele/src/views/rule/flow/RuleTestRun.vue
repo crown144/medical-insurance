@@ -13,6 +13,7 @@ import { storeToRefs } from 'pinia';
 
 import { importGeneratedRuleApi, runGeneratedRuleApi } from '../../../api/rule';
 import { useRuleFlowStore } from '../../../store/modules/ruleFlow';
+import { jsonToHtml } from './json-highlight';
 
 const flowStore = useRuleFlowStore();
 const { ruleText, runResult, activeTab, batchRules, caseJsonText, artifacts } =

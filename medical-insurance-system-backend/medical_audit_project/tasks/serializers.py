@@ -1,7 +1,10 @@
 from rest_framework import serializers
 from django.conf import settings
+from data_adapter.emr_db import HainanEmrUnavailableError, get_hainan_emr_url
+from engine.split_admission import show_hainan_rule
 from .models import Task
 from rules.serializers import RuleSerializer
+from rules.models import Rule
 
 class TaskSerializer(serializers.ModelSerializer):
     rules = RuleSerializer(many=True, read_only=True)
@@ -30,10 +33,95 @@ class TaskSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Task
-        fields = ['id', 'name', 'status', 'hospitalization_ids', 'mdc_org_cd', 'summary', 'self_reflection',
+        fields = ['id', 'name', 'status', 'hospitalization_ids', 'mdc_org_cd', 'data_source', 'dss_nm',
+                  'summary', 'self_reflection',
                   'created_at', 'started_at', 'completed_at', 'rules',
                   'rule_ids', 'selectedSchemas', 'repeatChargingChildCodes', 'repeatChargingPairs']
         read_only_fields = ['status', 'summary', 'self_reflection', 'created_at', 'started_at', 'completed_at', 'rules']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get('rules'):
+            overrides = {link.rule_id: link.feedback_code for link in instance.taskrule_set.all()
+                         if link.feedback_code}
+            for rule in data['rules']:
+                if rule['id'] in overrides:
+                    rule['rule_code'] = overrides[rule['id']]
+                    rule['code_source'] = 'task_feedback'
+                if instance.data_source == Task.DataSource.HAINAN_EMR:
+                    show_hainan_rule(rule)
+        # Older tasks append the first failure to the stored summary.
+        summary, marker, _ = (data.get('summary') or '').partition('次规则审核。规则 ')
+        if marker:
+            data['summary'] = summary + '次规则审核。'
+        return data
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # The task list only needs the summary. Case issues are fetched separately.
+        action = getattr(self.context.get('view'), 'action', None)
+        request = self.context.get('request')
+        if (action in ('list', 'retrieve') and request is not None
+                and request.query_params.get('include_rules') == 'false'):
+            fields.pop('rules')
+        return fields
+
+    def validate_rule_ids(self, values):
+        if Rule._meta.get_field('is_deleted').concrete:
+            if Rule.objects.filter(pk__in=values, is_deleted=True).exists():
+                raise serializers.ValidationError('所选规则已删除，请刷新规则列表后重新选择。')
+        return values
+
+    def validate(self, attrs):
+        source = attrs.get('data_source', getattr(self.instance, 'data_source', Task.DataSource.LEGACY))
+        if '分解住院' in attrs.get('selected_schemas', getattr(self.instance, 'selected_schemas', [])):
+            visits = attrs.get('hospitalization_ids', getattr(self.instance, 'hospitalization_ids', []))
+            if not isinstance(visits, list) or any(
+                not isinstance(visit, str) or not 1 <= len(visit.strip()) <= 100 for visit in visits
+            ):
+                raise serializers.ValidationError({'hospitalization_ids': '每个住院号应为 1 至 100 个字符。'})
+            unique = list(dict.fromkeys(visit.strip() for visit in visits))
+            if source != Task.DataSource.HAINAN_EMR and len(unique) < 2:
+                raise serializers.ValidationError({'hospitalization_ids': '分解住院需要至少两个不同的住院号。'})
+            attrs['hospitalization_ids'] = unique
+            if self.instance is None and not Rule.objects.filter(
+                pk__in=attrs.get('rule_ids', []), type='分解住院',
+            ).exists():
+                raise serializers.ValidationError({'rule_ids': '请选择分解住院规则。'})
+        if source == Task.DataSource.HAINAN_EMR:
+            effective_org = (
+                attrs.get('mdc_org_cd', getattr(self.instance, 'mdc_org_cd', ''))
+                or getattr(settings, 'SOURCE_MDC_ORG_CD', '')
+            ).strip()
+            org_max_length = Task._meta.get_field('mdc_org_cd').max_length
+            if not effective_org or len(effective_org) > org_max_length:
+                raise serializers.ValidationError({'mdc_org_cd': f'请填写1至{org_max_length}个字符的医疗机构代码。'})
+            visit_ids = attrs.get('hospitalization_ids', getattr(self.instance, 'hospitalization_ids', None))
+            if not isinstance(visit_ids, list) or not visit_ids or any(
+                not isinstance(visit, str) or not visit.strip() or len(visit.strip()) > 100
+                for visit in visit_ids
+            ):
+                raise serializers.ValidationError({'hospitalization_ids': '请提供住院号列表，每个住院号为1至100个字符。'})
+            attrs['mdc_org_cd'] = effective_org
+            attrs['hospitalization_ids'] = list(dict.fromkeys(visit.strip() for visit in visit_ids))
+            if self.instance is None or self.instance.data_source != source:
+                try:
+                    get_hainan_emr_url()
+                except HainanEmrUnavailableError as exc:
+                    raise serializers.ValidationError({'data_source': str(exc)}) from None
+        elif attrs.get('dss_nm'):
+            raise serializers.ValidationError({'dss_nm': '病种筛选适用于海南三医电子病历任务。'})
+        elif self.instance and self.instance.data_source == Task.DataSource.HAINAN_EMR:
+            attrs['dss_nm'] = ''
+
+        if self.instance and self.instance.started_at and (
+            Task.DataSource.HAINAN_EMR in (source, self.instance.data_source)
+        ) and any(
+            field in attrs and attrs[field] != getattr(self.instance, field)
+            for field in ('data_source', 'mdc_org_cd', 'dss_nm', 'hospitalization_ids')
+        ):
+            raise serializers.ValidationError('已执行任务的病历来源和筛选条件不能修改，请创建新的任务。')
+        return attrs
 
     def create(self, validated_data):
         # 1. 从验证数据中安全地 pop 出 'rule_ids'
