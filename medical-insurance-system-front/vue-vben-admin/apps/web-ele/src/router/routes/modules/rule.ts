@@ -116,15 +116,17 @@ const ruleDiscovery: RouteRecordRaw = {
     order: 10,
     demoRoles: ['engineer'],
   },
-  redirect: '/rule/import/batch-convert',
+  redirect: '/rule-discovery/entry',
   children: [
     {
       path: 'entry',
       name: 'RuleDiscoveryEntry',
-      redirect: '/rule/import/batch-convert',
+      component: () => import('#/views/rule/flow/RuleBatchConvert.vue'),
       meta: {
         title: 'Rule Discovery',
         hideInMenu: true,
+        activePath: '/rule-discovery',
+        keepAlive: true,
       },
     },
   ],

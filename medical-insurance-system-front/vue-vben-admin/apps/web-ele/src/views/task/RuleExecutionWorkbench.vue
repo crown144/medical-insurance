@@ -81,7 +81,7 @@ const selectedRules = computed(() => rules.value.filter(
 ));
 const filteredRules = computed(() => {
   const query = ruleSearch.value.trim().toLowerCase();
-  return query ? rules.value.filter((rule) => [rule.drug_name, rule.drugName, rule.description, rule.type].join(' ').toLowerCase().includes(query)) : rules.value;
+  return query ? rules.value.filter((rule) => [rule.drug_name, rule.drugName, labelRule(rule), rule.description, rule.type, labelRuleType(rule)].join(' ').toLowerCase().includes(query)) : rules.value;
 });
 const selectableFilteredRules = computed(() => filteredRules.value.filter(isCompiledRule));
 const allVisibleRulesSelected = computed(() => (
@@ -541,7 +541,7 @@ onUnmounted(stopPolling);
           </el-checkbox-group>
           <el-empty v-if="!loadingSetup && filteredRules.length === 0" description="No rules match the current search" :image-size="72" />
           <div class="panel-actions">
-            <el-button class="compact-action" @click="router.push('/rule-discovery')">Add Rule</el-button>
+            <el-button class="compact-action" @click="router.push('/rule-discovery/entry')">Add Rule</el-button>
             <el-button class="compact-action" :disabled="selectableFilteredRules.length === 0" @click="toggleVisibleRules">{{ allVisibleRulesSelected ? 'Clear visible' : 'Select all' }}</el-button>
           </div>
         </div>

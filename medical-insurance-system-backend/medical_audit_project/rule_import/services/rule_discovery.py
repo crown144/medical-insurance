@@ -552,15 +552,15 @@ def _consolidate_rules_by_source_row(rules, indexed_rows):
 
 
 def _infer_rule_type(text):
-    if any(k in text for k in ['限', '适应症', '二线', '年龄', '科室', '疾病', '诊断']):
-        return 'DRUG_RESTRICTION'
-    if any(k in text for k in ['每日', '每天', '每次', '频次', '不超过', '限次', '次数']):
+    if any(k in text for k in ['每日', '每天', '每次', '频次', '不超过', '限次', '次数', '最多收费', '限定支付数量']):
         return 'FREQUENCY_LIMIT'
     if any(k in text for k in [
             '不得同时', '不得与', '同时收费', '不得重复',
             '重复', '包含', '另收', '不另收',
     ]):
         return 'DUPLICATE_CHARGE'
+    if any(k in text for k in ['限', '适应症', '二线', '年龄', '科室', '疾病', '诊断']):
+        return 'DRUG_RESTRICTION'
     if any(k in text for k in ['加收', '减收', '价格', '收费', '标准', '单价', '元']):
         return 'PRICE_LIMIT'
     if any(k in text for k in ['耗材', '材料']):
